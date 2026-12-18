@@ -139,6 +139,26 @@
           </swiper-item>
         </swiper>
 
+        <!-- #ifdef H5 -->
+        <!-- 桌面端左右半透明切周箭头（仅悬停细指针设备显示，手机触屏自动隐藏） -->
+        <view
+          v-if="viewWeek > 1 && !aiExpanded && !weekDrawerMounted"
+          class="week-nav-btn week-nav-prev"
+          title="上一周"
+          @click.stop="stepWeek(-1)"
+        >
+          <view class="week-nav-ico week-nav-ico-prev"></view>
+        </view>
+        <view
+          v-if="viewWeek < settings.totalWeeks && !aiExpanded && !weekDrawerMounted"
+          class="week-nav-btn week-nav-next"
+          title="下一周"
+          @click.stop="stepWeek(1)"
+        >
+          <view class="week-nav-ico week-nav-ico-next"></view>
+        </view>
+        <!-- #endif -->
+
         <!-- 空课表极简浮印（1 句轻语 + 1 枚按钮，AI 胶囊展开时自动隐去防重合） -->
         <view v-if="isEmptySchedule" class="empty-canvas-hint" :class="{ hidden: aiExpanded }">
           <view class="empty-canvas-inner">
@@ -201,7 +221,7 @@
                 @input="phrase = $event.detail.value"
                 @focus="onInputFocus"
                 @blur="onInputBlur"
-                placeholder="说一句话改课表"
+                placeholder="说一句话改课或调作息"
                 confirm-type="send"
                 @confirm="submitPhrase()"
               />
@@ -283,7 +303,7 @@
                 class="follow-input"
                 :value="reply"
                 @input="reply = $event.detail.value"
-                placeholder="补充课程名、星期或节次"
+                placeholder="补充课程、节次或作息信息"
                 confirm-type="send"
                 @confirm="submitPhrase(true)"
               />
@@ -313,7 +333,21 @@
               <text v-if="pendingConfirmView.isEvent" class="detail-event-tag">事项</text>
             </view>
 
-            <view v-if="pendingConfirmView.revertLines.length" class="ai-revert-list">
+            <view v-if="pendingConfirmView.isScheduleTime" class="ai-sched-wrap">
+              <view class="ai-sched-list">
+                <text v-for="(line, i) in pendingConfirmView.scheduleLines" :key="i" class="ai-sched-line">{{ line }}</text>
+              </view>
+              <scroll-view v-if="pendingConfirmView.sectionPreview?.length" class="ai-sched-scroll" scroll-y>
+                <view class="ai-sched-grid">
+                  <view v-for="sec in pendingConfirmView.sectionPreview" :key="sec.index" class="ai-sched-cell">
+                    <text class="ai-sched-idx">{{ sec.index }}</text>
+                    <text class="ai-sched-time">{{ sec.start }}-{{ sec.end }}</text>
+                  </view>
+                </view>
+              </scroll-view>
+            </view>
+
+            <view v-else-if="pendingConfirmView.revertLines.length" class="ai-revert-list">
               <text v-for="(line, i) in pendingConfirmView.revertLines" :key="i" class="ai-revert-line">{{ line }}</text>
             </view>
 
@@ -343,7 +377,7 @@
 
             <view class="sheet-actions ai-sheet-actions">
               <button class="btn ai-btn-cancel flex1" @click="dismissPending">取消</button>
-              <button class="btn ai-btn-ok flex1" @click="applyPending">{{ pending.isRevert ? "确认撤销" : "确认" }}</button>
+              <button class="btn ai-btn-ok flex1" @click="applyPending">{{ pending.isRevert ? "确认撤销" : (pending.isScheduleTime ? "确认应用" : "确认") }}</button>
             </view>
           </template>
         </view>
@@ -469,6 +503,7 @@ import {
   dateOfWeek,
   weekDateRange,
   sectionTimeText,
+  getPeriodBreakSections,
   layoutDayColumns,
   resolveWeek,
   formatWeeksText,
@@ -630,8 +665,12 @@ function sectionStart(sec) { return settings.value.sections[sec - 1]?.start || "
 function sectionEnd(sec) { return settings.value.sections[sec - 1]?.end || ""; }
 function dateLabel(w, wd) { return String(Number(dateOfWeek(settings.value, w, wd).slice(3))); }
 
+const periodBreakSet = computed(() =>
+  new Set(getPeriodBreakSections(settings.value.timeRule, settings.value.sectionsCount))
+);
+
 function sectionGapAfter(sec) {
-  return sec % 4 === 0 ? BREAK_GAP_RPX : SEC_GAP_RPX;
+  return periodBreakSet.value.has(sec) ? BREAK_GAP_RPX : SEC_GAP_RPX;
 }
 function sectionTop(sec) {
   let y = 0;
@@ -647,9 +686,9 @@ function totalGridHeightRpx(count) {
 
 function cardPositionStyle(item, maxSec) {
   const limit = maxSec || settings.value.sectionsCount;
-  // 仅向内微延同大时段内的相邻节次（避开第1节顶边、4/8节后大休及末节底边），保持时间轴与午/晚休不动
-  const extTop = item.startSection > 1 && item.startSection % 4 !== 1 ? 2.5 : 0;
-  const extBot = item.endSection < limit && item.endSection % 4 !== 0 ? 2.5 : 0;
+  // 仅向内微延同大时段内的相邻节次（避开第1节顶边、午/晚休分界及末节底边），保持时间轴与大休不动
+  const extTop = item.startSection > 1 && !periodBreakSet.value.has(item.startSection - 1) ? 2.5 : 0;
+  const extBot = item.endSection < limit && !periodBreakSet.value.has(item.endSection) ? 2.5 : 0;
   const top = sectionTop(item.startSection) - extTop;
   const height = Math.max(SEC_H_RPX, sectionBottom(item.endSection) - top + extBot);
   const colW = 100 / (item.colCount || 1);
@@ -724,6 +763,12 @@ function closeWeekDrawer() {
 
 function selectWeek(w) { viewWeek.value = w; closeWeekDrawer(); }
 function backToCurrentWeek() { viewWeek.value = currentWeek.value; closeWeekDrawer(); }
+// #ifdef H5
+function stepWeek(delta) {
+  const next = Math.min(Math.max(viewWeek.value + delta, 1), settings.value.totalWeeks);
+  if (next !== viewWeek.value) viewWeek.value = next;
+}
+// #endif
 function goImport() { openSubView("import"); }
 function goSettings() { openSubView("settings"); }
 function openSettingsUpdate() {
@@ -827,7 +872,7 @@ function removeFromDetail() {
 // ---------- 全屏新增 / 完整编辑 / 加时段 ----------
 function openNewCourse(weekday = 1, startSec = 1) {
   const s1 = Math.min(Math.max(startSec, 1), settings.value.sectionsCount);
-  const stopAtBreak = s1 === 4 || s1 === 8 || s1 >= settings.value.sectionsCount;
+  const stopAtBreak = periodBreakSet.value.has(s1) || s1 >= settings.value.sectionsCount;
   const s2 = stopAtBreak ? s1 : Math.min(s1 + 1, settings.value.sectionsCount);
   editorDraft.value = {
     id: null,
@@ -1032,6 +1077,57 @@ function onEditorDeleted() {
   position: relative;
   display: flex;
   flex-direction: column;
+}
+.week-nav-btn {
+  display: none;
+}
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .week-nav-btn {
+    position: absolute;
+    top: 46%;
+    transform: translateY(-50%);
+    z-index: 12;
+    width: 34px;
+    height: 54px;
+    border-radius: 99px;
+    background: var(--kb-glass-bg);
+    border: 1px solid var(--kb-glass-border);
+    box-shadow: var(--kb-glass-rim);
+    -webkit-backdrop-filter: blur(12px) saturate(160%);
+    backdrop-filter: blur(12px) saturate(160%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.36;
+    cursor: pointer;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  .week-nav-btn:hover {
+    opacity: 0.92;
+    transform: translateY(-50%) scale(1.05);
+  }
+  .week-nav-btn:active {
+    transform: translateY(-50%) scale(0.95);
+  }
+  .week-nav-prev {
+    left: calc(82rpx + 14px);
+  }
+  .week-nav-next {
+    right: 14px;
+  }
+  .week-nav-ico {
+    width: 9px;
+    height: 9px;
+    border-left: 2px solid var(--kb-text-main);
+    border-bottom: 2px solid var(--kb-text-main);
+    border-radius: 1px;
+  }
+  .week-nav-ico-prev {
+    transform: translateX(2px) rotate(45deg);
+  }
+  .week-nav-ico-next {
+    transform: translateX(-2px) rotate(-135deg);
+  }
 }
 .empty-canvas-hint {
   position: absolute;
@@ -1579,6 +1675,53 @@ function onEditorDeleted() {
   font-size: 28rpx;
   color: var(--kb-text-main);
   line-height: 1.5;
+}
+.ai-sched-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+.ai-sched-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.ai-sched-line {
+  font-size: 26rpx;
+  color: var(--kb-text-main);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.ai-sched-scroll {
+  max-height: 280rpx;
+  background: var(--kb-bg-subtle);
+  border-radius: 18rpx;
+  padding: 14rpx 18rpx;
+  box-sizing: border-box;
+}
+.ai-sched-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx 20rpx;
+}
+.ai-sched-cell {
+  width: calc(50% - 10rpx);
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  font-variant-numeric: tabular-nums;
+}
+.ai-sched-idx {
+  width: 34rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: var(--kb-accent);
+  text-align: right;
+  flex-shrink: 0;
+}
+.ai-sched-time {
+  font-size: 23rpx;
+  color: var(--kb-text-sub);
 }
 .ai-query-text {
   display: block;

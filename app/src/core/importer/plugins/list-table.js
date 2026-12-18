@@ -3,6 +3,7 @@ import { MAX_SECTIONS_COUNT, MAX_TOTAL_WEEKS } from "../../constants.js";
 import { mergeImportedCourses } from "../../engine.js";
 import {
   matchWeekdayCell,
+  hasBigSectionLabel,
   parseWeeksFromMeta,
   parseSectionsFromMeta,
   cleanCourseTitle,
@@ -91,18 +92,19 @@ function extractWeekdayFromText(text) {
   return null;
 }
 
-export function extractListTableDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, rowSpans = null } = {}) {
+export function extractListTableDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, rowSpans = null, bigSectionRanges = null } = {}) {
   if (!Array.isArray(rows) || rows.length === 0) {
-    return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0 };
+    return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0, usedBigSection: false };
   }
   const header = locateListHeader(rows);
-  if (!header) return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0 };
+  if (!header) return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0, usedBigSection: false };
 
   const { headRow, cols } = header;
   const grid = buildInheritedGrid(rows, rowSpans);
   const rawCourses = [];
   const unparsedCells = [];
   let maxRawSection = 0;
+  let usedBigSection = false;
 
   for (let r = headRow + 1; r < grid.length; r++) {
     const row = grid[r];
@@ -123,9 +125,10 @@ export function extractListTableDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, row
     const combinedSched = `${wdText} ${secText} ${wkText} ${timeText}`.trim();
     if (!combinedSched || /^(?:待定|未排课|线上|自习|无|—|-)$/.test(combinedSched)) continue;
 
+    if (hasBigSectionLabel(secText) || hasBigSectionLabel(timeText)) usedBigSection = true;
     const weekday = extractWeekdayFromText(wdText) ?? extractWeekdayFromText(timeText);
-    const sec = (secText ? parseSectionsFromMeta(secText, { allowBareNumbers: true }) : null)
-      ?? (timeText ? parseSectionsFromMeta(timeText) : null);
+    const sec = (secText ? parseSectionsFromMeta(secText, { allowBareNumbers: true, bigSectionRanges }) : null)
+      ?? (timeText ? parseSectionsFromMeta(timeText, { bigSectionRanges }) : null);
     const weeks = (wkText ? parseWeeksFromMeta(wkText, totalWeeks, { allowBareNumbers: true }) : [])
       .concat(wkText ? [] : (timeText ? parseWeeksFromMeta(timeText, totalWeeks) : []));
 
@@ -154,7 +157,7 @@ export function extractListTableDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, row
   }
 
   const courses = mergeImportedCourses(rawCourses, { maxSection: MAX_SECTIONS_COUNT });
-  return { courses, unparsedCells, warnings: [], maxRawSection };
+  return { courses, unparsedCells, warnings: [], maxRawSection, usedBigSection };
 }
 
 export const listTablePlugin = {
@@ -170,6 +173,7 @@ export const listTablePlugin = {
     return extractListTableDetail(doc.rows, {
       totalWeeks: ctx.totalWeeks ?? MAX_TOTAL_WEEKS,
       rowSpans: doc.rowSpans || null,
+      bigSectionRanges: ctx.bigSectionRanges || null,
     });
   },
 };

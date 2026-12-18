@@ -15,6 +15,13 @@ import {
   createDefaultSettings,
   normalizeSettings,
   generateSectionsFromRule,
+  getPeriodCounts,
+  getPeriodBreakSections,
+  getLongBreakSections,
+  getBigSectionRanges,
+  formatBigSectionMapText,
+  validateSectionsChronology,
+  sectionsFromPeriod,
   startDateFromCurrentWeek,
   bitAt,
   mergeImportedCourses,
@@ -1554,6 +1561,380 @@ await (async () => {
     console.log(`失败  ${testName}\n      ${e.message}`);
   }
 })();
+
+check("底座15：多校自由分段与自定义大课间位置（含南理工 5+5+3、无大课间与备份兼容）", () => {
+  const njustRule = {
+    morningStart: "08:00",
+    afternoonStart: "14:00",
+    eveningStart: "19:00",
+    morningCount: 5,
+    afternoonCount: 5,
+    classDuration: 45,
+    breakDuration: 5,
+    longBreakAfterMorning2: 15,
+    longBreakAfter: [3, 7],
+  };
+  eq(getPeriodCounts(njustRule, 13), {
+    total: 13, morningCount: 5, afternoonCount: 5, eveningCount: 3, morningEnd: 5, afternoonEnd: 10,
+  }, "5+5+3 三段节数与边界计算准确");
+  eq(getPeriodBreakSections(njustRule, 13), [5, 10], "午休与晚休分界应在第 5、10 节后");
+  eq(getLongBreakSections(njustRule, 13), [3, 7], "自定义大课间位置保留 [3, 7]");
+
+  const secs = generateSectionsFromRule(njustRule, 13);
+  eq(secs.length, 13, "生成全部 13 节");
+  eq([secs[0].start, secs[0].end], ["08:00", "08:45"], "第1节 08:00-08:45");
+  eq([secs[2].start, secs[2].end], ["09:40", "10:25"], "第3节 09:40-10:25");
+  eq([secs[3].start, secs[3].end], ["10:40", "11:25"], "第3节后 15 分钟大课间，第4节 10:40 起");
+  eq([secs[4].start, secs[4].end], ["11:30", "12:15"], "上午第5节 11:30-12:15");
+  eq([secs[5].start, secs[5].end], ["14:00", "14:45"], "下午第6节 14:00 起");
+  eq([secs[6].start, secs[6].end], ["14:50", "15:35"], "下午第7节 14:50-15:35");
+  eq([secs[7].start, secs[7].end], ["15:50", "16:35"], "第7节后 15 分钟大课间，第8节 15:50 起");
+  eq([secs[9].start, secs[9].end], ["17:30", "18:15"], "下午第10节 17:30-18:15");
+  eq([secs[10].start, secs[10].end], ["19:00", "19:45"], "晚上第11节 19:00 起");
+  eq([secs[12].start, secs[12].end], ["20:40", "21:25"], "晚上第13节 20:40-21:25");
+  eq(validateSectionsChronology(secs).ok, true, "13 节作息时间顺序严格合法");
+
+  const njustSettings = normalizeSettings({ sectionsCount: 13, timeRule: njustRule, sections: secs });
+  eq(sectionsFromPeriod("上午", njustSettings), [1, 5], "口语上午映射到 1-5 节");
+  eq(sectionsFromPeriod("下午", njustSettings), [6, 10], "口语下午映射到 6-10 节");
+  eq(sectionsFromPeriod("晚上", njustSettings), [11, 13], "口语晚上映射到 11-13 节");
+
+  // 显式空数组：无大课间
+  const noLong = generateSectionsFromRule({ ...njustRule, longBreakAfter: [] }, 13);
+  eq([noLong[3].start, noLong[7].start], ["10:30", "15:40"], "显式空数组取消全部大课间");
+
+  // 老数据兼容：缺省 longBreakAfter 时沿用上午/下午第 2 节后
+  eq(getLongBreakSections({ morningCount: 4, afternoonCount: 4 }, 11), [2, 6], "老数据默认第 2、6 节后大课间");
+
+  // 午/晚休边界与越界清洗
+  eq(getLongBreakSections({ ...njustRule, longBreakAfter: [5, 10, 3, 99] }, 13), [3], "自动剥离午晚休边界与越界项");
+
+  // 备份导出与恢复完整保留自定义分段与大课间
+  const restored = parseBackupPayload(exportBackupPayload(njustSettings, [], []));
+  eq(restored.settings.sectionsCount, 13, "恢复后保留 13 节");
+  eq(restored.settings.timeRule.morningCount, 5, "恢复后保留上午 5 节");
+  eq(restored.settings.timeRule.afternoonCount, 5, "恢复后保留下午 5 节");
+  eq(restored.settings.timeRule.longBreakAfter, [3, 7], "恢复后保留自定义大课间位置");
+});
+
+check("AI9：一句话改作息三模式（rule / sections / patch_sections）、跨段预警与确认视图模型", () => {
+  const baseSettings = createDefaultSettings();
+  const ctxText = buildAiScheduleContext(BASES, [], baseSettings, 8, "2026-10-30");
+  eq(ctxText.includes("当前作息规则：共11节（上午4节、下午4节、晚上3节）"), true, "AI 上下文注入完整作息分段规则");
+
+  // 1) rule 模式：南理工 5(3+2) + 5(2+3) + 3，并检测已有 5-6 节课程跨过新的 5/6 午休分界
+  const basesWith56 = [
+    ...BASES,
+    { id: "b-cross", course: "通信原理", weekday: 1, startSection: 5, endSection: 6, weeks: makeWeeks(19, range(1, 16)) },
+  ];
+  const ruleRes = evaluateAiInstruction({
+    action: "update_schedule_time",
+    schedule_time: {
+      mode: "rule",
+      morning_count: 5,
+      afternoon_count: 5,
+      evening_count: 3,
+      morning_start: "08:00",
+      afternoon_start: "14:00",
+      evening_start: "19:00",
+      class_duration: 45,
+      break_duration: 5,
+      long_break_duration: 15,
+      long_break_after: [3, 7],
+    },
+    ambiguity: { detected: false, question: "" },
+  }, { bases: basesWith56, adjustments: [], settings: baseSettings, viewWeek: 8 });
+  eq(ruleRes.status, "confirm_schedule", "rule 模式进入作息确认态");
+  eq(ruleRes.schedulePatch.sectionsCount, 13, "自动汇总为 13 节");
+  eq(ruleRes.schedulePatch.timeRule.longBreakAfter, [3, 7], "保留 [3, 7] 大课间位置");
+  eq(ruleRes.schedulePatch.sections[3].start, "10:40", "第4节正确叠加第3节后15分钟大课间");
+  eq(ruleRes.confirmView.eyebrow, "调整作息", "确认卡 eyebrow 为调整作息");
+  eq(ruleRes.confirmView.title, "每日 13 节 · 5+5+3", "确认卡标题准确");
+  eq(ruleRes.confirmView.sectionPreview.length, 13, "确认卡附带 13 节时间预览");
+  eq(ruleRes.conflictWarning.includes("通信原理"), true, "新午休分界切分原 5-6 节课时给出跨段提醒");
+
+  // 2) rule 部分字段：只说「上午改成 5 节」时保留下午 4、晚上 3，总节数自动变为 12
+  const partialRule = evaluateAiInstruction({
+    action: "update_schedule_time",
+    schedule_time: { mode: "rule", morning_count: 5 },
+    ambiguity: { detected: false, question: "" },
+  }, { bases: [], adjustments: [], settings: baseSettings, viewWeek: 8 });
+  eq(partialRule.status, "confirm_schedule", "仅改上午节数可独立生成确认方案");
+  eq([
+    partialRule.schedulePatch.sectionsCount,
+    partialRule.schedulePatch.timeRule.morningCount,
+    partialRule.schedulePatch.timeRule.afternoonCount,
+  ], [12, 5, 4], "只改上午节数时不侵占晚上节数，总节数升至 12");
+
+  // 3) sections 模式：粘贴完整不规则 8 节作息表（未显式传上午/下午节数时自动推断分段）
+  const pastedSections = [
+    { index: 1, start: "08:00", end: "08:50" },
+    { index: 2, start: "09:00", end: "09:50" },
+    { index: 3, start: "10:10", end: "11:00" },
+    { index: 4, start: "11:10", end: "12:00" },
+    { index: 5, start: "14:00", end: "14:50" },
+    { index: 6, start: "15:00", end: "15:50" },
+    { index: 7, start: "16:10", end: "17:00" },
+    { index: 8, start: "17:10", end: "18:00" },
+  ];
+  const fullRes = evaluateAiInstruction({
+    action: "update_schedule_time",
+    schedule_time: { mode: "sections", sections: pastedSections },
+    ambiguity: { detected: false, question: "" },
+  }, { bases: [], adjustments: [], settings: baseSettings, viewWeek: 8 });
+  eq(fullRes.status, "confirm_schedule", "完整粘贴作息表进入确认态");
+  eq([
+    fullRes.schedulePatch.sectionsCount,
+    fullRes.schedulePatch.timeRule.morningCount,
+    fullRes.schedulePatch.timeRule.afternoonCount,
+  ], [8, 4, 4], "自动从时间戳推断 4+4+0 分段");
+  eq(fullRes.schedulePatch.sections[0].end, "08:50", "完整保留每节 50 分钟自定义时间");
+
+  // 4) patch_sections 模式：仅改第 3 节开始时间，开启固定时长自动联动下课时间
+  const patchRes = evaluateAiInstruction({
+    action: "update_schedule_time",
+    schedule_time: { mode: "patch_sections", sections: [{ index: 3, start: "10:05" }] },
+    ambiguity: { detected: false, question: "" },
+  }, { bases: [], adjustments: [], settings: baseSettings, viewWeek: 8 });
+  eq(patchRes.status, "confirm_schedule", "单节微调进入确认态");
+  eq([patchRes.schedulePatch.sections[2].start, patchRes.schedulePatch.sections[2].end], ["10:05", "10:50"], "固定时长模式下自动推算下课时间");
+  eq(patchRes.confirmView.title, "微调作息时间", "微调模式标题清晰");
+});
+
+check("AI10：一句话改作息确定性护栏（空参数、超上限、分段矛盾与时间倒挂重叠拦截）", () => {
+  const baseSettings = createDefaultSettings();
+  const evalSched = (scheduleTime) => evaluateAiInstruction({
+    action: "update_schedule_time",
+    schedule_time: scheduleTime,
+    ambiguity: { detected: false, question: "" },
+  }, { bases: [], adjustments: [], settings: baseSettings, viewWeek: 8 });
+
+  eq(evalSched({}).status, "error", "空参数必须拦截");
+  eq(evalSched({ mode: "rule", sections_count: 20 }).status, "error", "超过 16 节上限必须拦截");
+  eq(evalSched({ mode: "rule", sections_count: 11, morning_count: 5, afternoon_count: 5, evening_count: 3 }).status, "error", "分段和与总节数矛盾必须拦截");
+
+  // 上午 6 节早八起会排到下午 13 点后，若下午 12:00 开始必产生时间重叠
+  const overlap = evalSched({ mode: "rule", morning_count: 6, afternoon_count: 4, evening_count: 2, morning_start: "08:00", afternoon_start: "12:00" });
+  eq(overlap.status, "error", "上午下课晚于下午开课时必须拦截");
+  eq(overlap.error.includes("早于"), true, "重叠拦截给出明确时间冲突说明");
+
+  eq(evalSched({ mode: "rule", morning_start: "25:99" }).status, "error", "非法 HH:MM 必须拦截");
+  eq(evalSched({
+    mode: "patch_sections",
+    sections: [{ index: 2, start: "10:00", end: "09:30" }],
+  }).status, "error", "下课早于上课必须拦截");
+  eq(evalSched({
+    mode: "patch_sections",
+    sections: [{ index: 3, start: "10:15" }],
+  }).status, "error", "单节推迟后与下一节重叠必须拦截");
+
+  // 确认旧有调课链路不受影响
+  const resched = evaluateAiInstruction({
+    action: "reschedule",
+    target: { course: "高等数学" },
+    change: { new_weekday: 6, new_section: "早上8点半", new_week_scope: "from_now_on" },
+    ambiguity: { detected: false, question: "" },
+  }, { bases: BASES, adjustments: [], settings: baseSettings, viewWeek: 8 });
+  eq(resched.status, "confirm", "普通调课仍走原有 confirm 通道，不受改作息影响");
+});
+
+await (async () => {
+  const testName = "AI11：异步多轮改作息闭环（离线 Mock 追问 → 确认作息）";
+  try {
+    const state = { bases: BASES, adjustments: [], settings: createDefaultSettings(), viewWeek: 8 };
+    let round = 0;
+    const mockModel = async (messages) => {
+      round++;
+      if (round === 1) {
+        return {
+          action: "update_schedule_time",
+          schedule_time: null,
+          ambiguity: { detected: true, question: "请问你们上午、下午、晚上各几节，大概几点上课？" },
+        };
+      }
+      eq(messages.some(m => m.role === "assistant" && m.content.includes("上午、下午、晚上")), true, "第二轮携带多轮追问历史");
+      return {
+        action: "update_schedule_time",
+        schedule_time: {
+          mode: "rule",
+          morning_count: 5,
+          afternoon_count: 5,
+          evening_count: 3,
+          long_break_after: [3, 7],
+        },
+        ambiguity: { detected: false, question: "" },
+      };
+    };
+    const r1 = await runAiTurn({ phrase: "帮我改一下作息表", history: [], state, todayStr: "2026-10-30", callModel: mockModel });
+    eq(r1.status, "need_clarify", "首轮模糊改作息先追问");
+    const r2 = await runAiTurn({ phrase: "上午5节3+2，下午5节2+3，晚上3节", history: r1.nextHistory, state, todayStr: "2026-10-30", callModel: mockModel });
+    eq(r2.status, "confirm_schedule", "补充信息后进入作息确认");
+    eq(r2.schedulePatch.sectionsCount, 13, "落库补丁总节数为 13");
+    eq(r2.nextHistory.length, 0, "进入确认后清空多轮历史");
+    pass++;
+    console.log(`通过  ${testName}`);
+  } catch (e) {
+    fail++;
+    console.log(`失败  ${testName}\n      ${e.message}`);
+  }
+})();
+
+check("导入8：按用户自定义作息动态映射大节（南理工 5+5+3、无大课间与 AI 大节调课同步）", () => {
+  const njustRule = {
+    morningStart: "08:00",
+    afternoonStart: "14:00",
+    eveningStart: "19:00",
+    morningCount: 5,
+    afternoonCount: 5,
+    classDuration: 45,
+    breakDuration: 5,
+    longBreakAfterMorning2: 15,
+    longBreakAfter: [3, 7],
+  };
+  eq(getBigSectionRanges(njustRule, 13), [[1, 3], [4, 5], [6, 7], [8, 10], [11, 13]], "南理工 5(3+2)+5(2+3)+3 推导出 5 个大节区间");
+  eq(formatBigSectionMapText(njustRule, 13, true), "一大节 1-3 · 二大节 4-5 · 三大节 6-7 · 四大节 8-10 · 五大节 11-13", "紧凑大节文案准确");
+
+  // 显式无大课间时仍能安全拆分上午/下午大节（不把整半天 4 节合成一大节）
+  eq(getBigSectionRanges({ morningCount: 4, afternoonCount: 4, longBreakAfter: [] }, 11), [[1, 2], [3, 4], [5, 6], [7, 8], [9, 11]], "无大课间时自动按 2 节细分");
+
+  const njustSettings = normalizeSettings({
+    sectionsCount: 13,
+    timeRule: njustRule,
+    sections: generateSectionsFromRule(njustRule, 13),
+  });
+
+  // 模拟南理工五段大节 HTML 课表，注入 njustSettings 解析
+  const njustHtml = `<table>
+    <tr><th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th></tr>
+    <tr><td>第一大节</td><td>通信系统<br>郭老师<br>8-16[周]<br>I-302</td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>第二大节</td><td></td><td></td><td></td><td></td><td>体育（Ⅵ）<br>高老师<br>1-16[周]<br>二运篮球场</td></tr>
+    <tr><td>第三大节</td><td>通信网<br>芮老师<br>1-12[周]<br>I-302</td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>第四大节</td><td>信息论<br>贾老师<br>4-9[周]<br>Ⅳ-A404</td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>第五大节</td><td>形势与政策<br>李老师<br>1-4[周]<br>Ⅱ-101</td><td></td><td></td><td></td><td></td></tr>
+  </table>`;
+  const parsed = parseCourseFile(njustHtml, { totalWeeks: 19, settings: njustSettings });
+  eq(parsed.usedBigSection, true, "识别到课表使用了大节标签");
+  const byName = Object.fromEntries(parsed.courses.map(c => [c.course, [c.startSection, c.endSection]]));
+  eq(byName["通信系统"], [1, 3], "第一大节落到 1-3 节");
+  eq(byName["体育（Ⅵ）"], [4, 5], "第二大节落到 4-5 节");
+  eq(byName["通信网"], [6, 7], "第三大节落到 6-7 节（下午不跨午休）");
+  eq(byName["信息论"], [8, 10], "第四大节落到 8-10 节");
+  eq(byName["形势与政策"], [11, 13], "第五大节落到 11-13 节");
+
+  // AI 上下文注入大节映射 + AI 口语「第三大节」在南理工 5+5+3 下精准落到 6-7 节
+  const njustBases = parsed.courses.map((c, i) => ({
+    id: `nj-${i}`,
+    ...c,
+    weeks: makeWeeks(19, c.weeks),
+  }));
+  const ctxText = buildAiScheduleContext(njustBases, [], njustSettings, 8, "2026-10-30");
+  eq(ctxText.includes("大节映射：第一大节=1-3节、第二大节=4-5节、第三大节=6-7节"), true, "AI 上下文注入动态大节映射");
+
+  const moveRes = evaluateAiInstruction({
+    action: "reschedule",
+    target: { course: "通信系统", weekday: 1, section: "第一大节" },
+    change: { new_weekday: 3, new_section: "第三大节", new_week_scope: "this_week_only" },
+    ambiguity: { detected: false, question: "" },
+  }, { bases: njustBases, adjustments: [], settings: njustSettings, viewWeek: 8 });
+  eq(moveRes.status, "confirm", "按大节口语调课成功");
+  eq([moveRes.adjustments[0].change.startSection, moveRes.adjustments[0].change.endSection], [6, 7], "南理工第三大节动态映射到 6-7 节而非写死 5-6 节");
+});
+
+check("AI12：全学期周次上下文可见性 + 中文周次区间与整学期一次性调课", () => {
+  const njustRule = {
+    morningStart: "08:00",
+    afternoonStart: "14:00",
+    eveningStart: "19:00",
+    morningCount: 5,
+    afternoonCount: 5,
+    classDuration: 45,
+    breakDuration: 5,
+    longBreakAfterMorning2: 15,
+    longBreakAfter: [3, 7],
+  };
+  const njustSettings = normalizeSettings({
+    sectionsCount: 13,
+    totalWeeks: 19,
+    timeRule: njustRule,
+    sections: generateSectionsFromRule(njustRule, 13),
+  });
+  const bases = [
+    { id: "c-mon", course: "通信网与现代交换技术", weekday: 1, startSection: 6, endSection: 7, location: "I-302", weeks: makeWeeks(19, range(1, 12)) },
+    { id: "c-thu", course: "通信网与现代交换技术", weekday: 4, startSection: 1, endSection: 3, location: "I-302", weeks: makeWeeks(19, range(1, 12)) },
+  ];
+
+  // 1) 停在第 5 周时，上下文必须包含当前周课程周次后缀与全学期课程周次总览
+  const ctx = buildAiScheduleContext(bases, [], njustSettings, 5, "2026-10-01");
+  eq(ctx.includes("通信网与现代交换技术@I-302(1-12周)"), true, "当前周生效课表携带 1-12周 后缀");
+  eq(ctx.includes("全学期课程周次总览（原课表，已调课程以生效课表和调课记录为准）：通信网与现代交换技术(周一6-7节:1-12周, 周四1-3节:1-12周)"), true, "上下文注入全学期课程周次总览");
+
+  // 2) parseWeeksInput 支持中文数字、「到/至/~」、「从...」前缀与「和/与/跟」分隔符
+  eq(parseWeeksInput("第一周到第12周", 19), range(1, 12), "解析「第一周到第12周」");
+  eq(parseWeeksInput("从第1周到第12周", 19), range(1, 12), "解析「从第1周到第12周」");
+  eq(parseWeeksInput("第一周至第十二周", 19), range(1, 12), "解析「第一周至第十二周」");
+  eq(parseWeeksInput("第5周和第6周", 19), [5, 6], "解析「第5周和第6周」");
+  eq(parseWeeksInput("1到12周(单)", 19), [1, 3, 5, 7, 9, 11], "解析「1到12周(单)」");
+
+  // 3) 即使模型把 new_week_scope 误填为 this_week_only，带「第一周到第12周」也绝不静默降级为仅第 5 周
+  const rRange = evaluateAiInstruction({
+    action: "reschedule",
+    target: { course: "通信网与现代交换技术", weekday: 4, section: "上午", week: "第一周到第12周" },
+    change: { new_weekday: 4, new_section: "第2-3节", new_week_scope: "this_week_only" },
+    ambiguity: { detected: false, question: "" },
+  }, { bases, adjustments: [], settings: njustSettings, viewWeek: 5 }, {
+    originalPhrase: "第一周到第12周的《通信网与现代交换技术》，周四上午的课只上第二、第三两小节",
+  });
+  eq(rRange.status, "confirm", "1-12周调课进入确认态");
+  eq(rRange.adjustments[0].scope.kind, "specific_weeks", "多周区间自动落为 specific_weeks");
+  eq(rRange.confirmView.scopeText, "1-12周", "确认卡范围清晰显示 1-12周 而非仅第 5 周");
+  eq([rRange.adjustments[0].change.startSection, rRange.adjustments[0].change.endSection], [2, 3], "周四上午调整为第 2-3 节");
+
+  // 验证第 1 周、第 5 周、第 12 周全部生效，且不影响周一那节
+  for (const wk of [1, 5, 12]) {
+    const ev = resolveWeek(bases, rRange.adjustments, njustSettings, wk);
+    const thu = ev.sessions.find(s => s.weekday === 4 && s.course === "通信网与现代交换技术");
+    const mon = ev.sessions.find(s => s.weekday === 1 && s.course === "通信网与现代交换技术");
+    eq([thu.startSection, thu.endSection], [2, 3], `第 ${wk} 周周四生效为 2-3 节`);
+    eq([mon.startSection, mon.endSection], [6, 7], `第 ${wk} 周周一原课不受影响`);
+  }
+
+  // 4) 模型漏填 target.week 但用户原话明确说「一整个学期」或「第一周到第12周」时的兜底
+  const rFallback = evaluateAiInstruction({
+    action: "reschedule",
+    target: { course: "通信网与现代交换技术", weekday: 4, section: null, week: null },
+    change: { new_weekday: 4, new_section: "第2-3节", new_week_scope: "this_week_only" },
+    ambiguity: { detected: false, question: "" },
+  }, { bases, adjustments: [], settings: njustSettings, viewWeek: 5 }, {
+    originalPhrase: "一整个学期周四上午的通信网与现代交换技术只上第2、3节",
+  });
+  eq(rFallback.status, "confirm", "整学期原话兜底进入确认态");
+  eq(rFallback.adjustments[0].scope, { kind: "from_now_on", startWeek: 1, weeks: null }, "整学期兜底从第 1 周起生效");
+  eq(rFallback.confirmView.scopeText, "全学期（第 1 周起）", "确认卡显示全学期范围");
+
+  // 5) 停在第 5 周说「仅第8周停课」必须落到第 8 周，不能误判为仅本周（第 5 周）
+  const rOnlyW8 = evaluateAiInstruction({
+    action: "cancel",
+    target: { course: "通信网与现代交换技术", weekday: 4, week: "第8周" },
+    change: { new_week_scope: "this_week_only" },
+    ambiguity: { detected: false, question: "" },
+  }, { bases, adjustments: [], settings: njustSettings, viewWeek: 5 }, {
+    originalPhrase: "仅第8周周四的通信网停课",
+  });
+  eq(rOnlyW8.status, "confirm", "仅第 8 周停课进入确认态");
+  eq(rOnlyW8.confirmView.scopeText, "8周", "目标周准确落到第 8 周而非当前第 5 周");
+
+  // 6) 停在第 5 周说「从这周开始都只上 2-3 节」应从第 5 周起生效（不跳过本周）
+  const rFromThis = evaluateAiInstruction({
+    action: "reschedule",
+    target: { course: "通信网与现代交换技术", weekday: 4, week: null },
+    change: { new_weekday: 4, new_section: "第2-3节", new_week_scope: "from_now_on" },
+    ambiguity: { detected: false, question: "" },
+  }, { bases, adjustments: [], settings: njustSettings, viewWeek: 5 }, {
+    originalPhrase: "从这周开始周四的通信网都只上第2-3节",
+  });
+  eq(rFromThis.status, "confirm", "从这周开始调课进入确认态");
+  eq(rFromThis.adjustments[0].scope, { kind: "from_now_on", startWeek: 5, weeks: null }, "从这周开始起始周为当前第 5 周");
+});
 
 // 测试内动态取 node:crypto（不污染源码 import 面）
 import { createHash } from "node:crypto";

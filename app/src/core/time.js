@@ -18,6 +18,19 @@ export function clampInt(v, min, max, fallback) {
   return Math.min(Math.max(Math.round(n), min), max);
 }
 
+export function isValidHHMM(str) {
+  const m = String(str || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return false;
+  const h = Number(m[1]), mm = Number(m[2]);
+  return Number.isInteger(h) && Number.isInteger(mm) && h >= 0 && h <= 23 && mm >= 0 && mm <= 59;
+}
+
+export function formatHHMM(str) {
+  if (!isValidHHMM(str)) return "";
+  const [h, mm] = String(str).trim().split(":").map(Number);
+  return `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
 export function toMinutes(hhmm) {
   const m = String(hhmm || "").match(/^(\d{1,2}):(\d{2})$/);
   if (!m) return 8 * 60;
@@ -31,29 +44,181 @@ export function fromMinutes(mins) {
   return `${h}:${mm}`;
 }
 
+export function getPeriodCounts(rule = DEFAULT_TIME_RULE, sectionsCount = DEFAULT_SECTIONS_COUNT) {
+  const total = clampInt(sectionsCount, MIN_SECTIONS_COUNT, MAX_SECTIONS_COUNT, DEFAULT_SECTIONS_COUNT);
+  const rawM = rule?.morningCount ?? DEFAULT_TIME_RULE.morningCount;
+  const morningCount = clampInt(rawM, 1, total, Math.min(4, total));
+  const maxAfternoon = Math.max(0, total - morningCount);
+  const rawA = rule?.afternoonCount ?? DEFAULT_TIME_RULE.afternoonCount;
+  const afternoonCount = clampInt(rawA, 0, maxAfternoon, Math.min(4, maxAfternoon));
+  const eveningCount = Math.max(0, total - morningCount - afternoonCount);
+  return {
+    total,
+    morningCount,
+    afternoonCount,
+    eveningCount,
+    morningEnd: morningCount,
+    afternoonEnd: morningCount + afternoonCount,
+  };
+}
+
+// 返回午休/晚休分界所在节次（网格与新课默认连节避开这些大休边界）
+export function getPeriodBreakSections(rule = DEFAULT_TIME_RULE, sectionsCount = DEFAULT_SECTIONS_COUNT) {
+  const { total, morningCount, afternoonCount, morningEnd, afternoonEnd } = getPeriodCounts(rule, sectionsCount);
+  const out = [];
+  if (morningCount > 0 && morningEnd < total) out.push(morningEnd);
+  if (afternoonCount > 0 && afternoonEnd < total) out.push(afternoonEnd);
+  return out;
+}
+
+// 解析实际生效的大课间节次（兼容旧版无 longBreakAfter 时默认上午/下午第 2 节后）
+export function getLongBreakSections(rule = DEFAULT_TIME_RULE, sectionsCount = DEFAULT_SECTIONS_COUNT) {
+  const { total, morningCount, afternoonCount, morningEnd } = getPeriodCounts(rule, sectionsCount);
+  const boundarySet = new Set(getPeriodBreakSections(rule, total));
+  if (Array.isArray(rule?.longBreakAfter)) {
+    const uniq = new Set();
+    for (const item of rule.longBreakAfter) {
+      const n = Number(item);
+      if (Number.isInteger(n) && n >= 1 && n < total && !boundarySet.has(n)) {
+        uniq.add(n);
+      }
+    }
+    return [...uniq].sort((a, b) => a - b);
+  }
+  const defaults = [];
+  if (morningCount >= 3) defaults.push(2);
+  if (afternoonCount >= 3) defaults.push(morningEnd + 2);
+  return defaults.filter(n => n >= 1 && n < total && !boundarySet.has(n));
+}
+
+// 按用户当前作息（午/晚休分段 + 段内大课间）动态推导「第一大节、第二大节…」对应的小节区间
+// 例：南理工 5+5+3 且第 3、7 节后大课间 → [[1,3],[4,5],[6,7],[8,10],[11,13]]
+export function getBigSectionRanges(rule = DEFAULT_TIME_RULE, sectionsCount = DEFAULT_SECTIONS_COUNT) {
+  const { total, morningCount, afternoonCount, eveningCount, morningEnd, afternoonEnd } = getPeriodCounts(rule, sectionsCount);
+  const longBreaks = getLongBreakSections(rule, total);
+  const segments = [];
+  if (morningCount > 0) segments.push([1, morningEnd]);
+  if (afternoonCount > 0) segments.push([morningEnd + 1, afternoonEnd]);
+  if (eveningCount > 0) segments.push([afternoonEnd + 1, total]);
+
+  const ranges = [];
+  for (const [segStart, segEnd] of segments) {
+    const innerCuts = longBreaks.filter(b => b >= segStart && b < segEnd);
+    if (innerCuts.length > 0) {
+      let cur = segStart;
+      for (const cut of innerCuts) {
+        ranges.push([cur, cut]);
+        cur = cut + 1;
+      }
+      if (cur <= segEnd) ranges.push([cur, segEnd]);
+      continue;
+    }
+    const len = segEnd - segStart + 1;
+    if (len <= 3) {
+      ranges.push([segStart, segEnd]);
+    } else {
+      let cur = segStart;
+      while (cur <= segEnd) {
+        const rem = segEnd - cur + 1;
+        if (rem <= 3) {
+          ranges.push([cur, segEnd]);
+          break;
+        }
+        ranges.push([cur, cur + 1]);
+        cur += 2;
+      }
+    }
+  }
+  return ranges;
+}
+
+const BIG_CN_ORDER = ["一", "二", "三", "四", "五", "六", "七", "八"];
+
+export function formatBigSectionMapText(rule = DEFAULT_TIME_RULE, sectionsCount = DEFAULT_SECTIONS_COUNT, compact = false) {
+  const ranges = getBigSectionRanges(rule, sectionsCount);
+  return ranges
+    .map(([s, e], i) => {
+      const lbl = BIG_CN_ORDER[i] || String(i + 1);
+      const span = s === e ? `${s}` : `${s}-${e}`;
+      return compact ? `${lbl}大节 ${span}` : `第${lbl}大节=${span}节`;
+    })
+    .join(compact ? " · " : "、");
+}
+
+export function normalizeTimeRule(rawRule = {}, sectionsCount = DEFAULT_SECTIONS_COUNT) {
+  const src = rawRule && typeof rawRule === "object" ? rawRule : {};
+  const counts = getPeriodCounts(src, sectionsCount);
+  const breakDuration = clampInt(src.breakDuration, 0, 60, DEFAULT_TIME_RULE.breakDuration);
+  const rawLongDur = src.longBreakDuration !== undefined ? src.longBreakDuration : src.longBreakAfterMorning2;
+  const longBreakAfterMorning2 = clampInt(rawLongDur, 0, 60, DEFAULT_TIME_RULE.longBreakAfterMorning2);
+  const base = {
+    morningStart: formatHHMM(src.morningStart) || DEFAULT_TIME_RULE.morningStart,
+    afternoonStart: formatHHMM(src.afternoonStart) || DEFAULT_TIME_RULE.afternoonStart,
+    eveningStart: formatHHMM(src.eveningStart) || DEFAULT_TIME_RULE.eveningStart,
+    morningCount: counts.morningCount,
+    afternoonCount: counts.afternoonCount,
+    classDuration: clampInt(src.classDuration, 10, 180, DEFAULT_TIME_RULE.classDuration),
+    breakDuration,
+    longBreakAfterMorning2,
+    longBreakAfter: Array.isArray(src.longBreakAfter) ? src.longBreakAfter : null,
+    fixedDuration: src.fixedDuration !== false,
+  };
+  if (Array.isArray(base.longBreakAfter)) {
+    base.longBreakAfter = getLongBreakSections(base, counts.total);
+  }
+  return base;
+}
+
+export function validateSectionsChronology(sections) {
+  if (!Array.isArray(sections) || sections.length === 0) {
+    return { ok: false, error: "作息节次列表为空" };
+  }
+  let prevEnd = -1;
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const idx = Number(sec?.index) || i + 1;
+    const start = formatHHMM(sec?.start);
+    const end = formatHHMM(sec?.end);
+    if (!start || !end) {
+      return { ok: false, error: `第 ${idx} 节时间格式无效（应为 HH:MM）` };
+    }
+    const sMin = toMinutes(start);
+    const eMin = toMinutes(end);
+    if (eMin <= sMin) {
+      return { ok: false, error: `第 ${idx} 节下课时间（${end}）必须晚于上课时间（${start}）` };
+    }
+    if (prevEnd >= 0 && sMin < prevEnd) {
+      return {
+        ok: false,
+        error: `第 ${idx} 节上课时间（${start}）早于第 ${idx - 1} 节下课时间（${fromMinutes(prevEnd)}），请调整开课时间或课间时长`,
+      };
+    }
+    prevEnd = eMin;
+  }
+  return { ok: true };
+}
+
 export function generateSectionsFromRule(rule = DEFAULT_TIME_RULE, sectionsCount = DEFAULT_SECTIONS_COUNT) {
-  const r = { ...DEFAULT_TIME_RULE, ...rule };
-  const count = clampInt(sectionsCount, MIN_SECTIONS_COUNT, MAX_SECTIONS_COUNT, DEFAULT_SECTIONS_COUNT);
-  const mCount = Math.min(r.morningCount ?? 4, count);
-  const aCount = Math.min(r.afternoonCount ?? 4, Math.max(0, count - mCount));
+  const r = normalizeTimeRule(rule, sectionsCount);
+  const { total, morningCount, afternoonCount, eveningCount } = getPeriodCounts(r, sectionsCount);
+  const longBreakSet = new Set(getLongBreakSections(r, total));
   const out = [];
 
-  const fillBlock = (startIdx, len, startHHMM, longAfterOffset = -1) => {
+  const fillBlock = (startIdx, len, startHHMM) => {
     let cur = toMinutes(startHHMM);
     for (let i = 0; i < len; i++) {
       const idx = startIdx + i;
       const start = fromMinutes(cur);
-      const end = fromMinutes(cur + (r.classDuration || 45));
+      const end = fromMinutes(cur + r.classDuration);
       out.push({ index: idx, start, end });
-      const brk = i === longAfterOffset ? (r.longBreakAfterMorning2 ?? r.breakDuration ?? 10) : (r.breakDuration ?? 10);
-      cur += (r.classDuration || 45) + brk;
+      const brk = longBreakSet.has(idx) ? r.longBreakAfterMorning2 : r.breakDuration;
+      cur += r.classDuration + brk;
     }
   };
 
-  fillBlock(1, mCount, r.morningStart, mCount >= 3 ? 1 : -1);
-  if (aCount > 0) fillBlock(1 + mCount, aCount, r.afternoonStart, aCount >= 3 ? 1 : -1);
-  const eCount = count - mCount - aCount;
-  if (eCount > 0) fillBlock(1 + mCount + aCount, eCount, r.eveningStart, -1);
+  fillBlock(1, morningCount, r.morningStart);
+  if (afternoonCount > 0) fillBlock(1 + morningCount, afternoonCount, r.afternoonStart);
+  if (eveningCount > 0) fillBlock(1 + morningCount + afternoonCount, eveningCount, r.eveningStart);
   return out;
 }
 
@@ -131,14 +296,16 @@ export function normalizeSettings(raw) {
   if (!raw || typeof raw !== "object") return def;
   const totalWeeks = clampInt(raw.totalWeeks, MIN_TOTAL_WEEKS, MAX_TOTAL_WEEKS, def.totalWeeks);
   const sectionsCount = clampInt(raw.sectionsCount, MIN_SECTIONS_COUNT, MAX_SECTIONS_COUNT, def.sectionsCount);
-  const timeRule = { ...DEFAULT_TIME_RULE, ...(raw.timeRule || {}) };
+  const timeRule = normalizeTimeRule(raw.timeRule, sectionsCount);
   const generated = generateSectionsFromRule(timeRule, sectionsCount);
   const oldSecs = Array.isArray(raw.sections) ? raw.sections : [];
   const sections = [];
   for (let i = 0; i < sectionsCount; i++) {
     const prev = oldSecs[i];
-    if (prev && /^\d{1,2}:\d{2}$/.test(prev.start || "") && /^\d{1,2}:\d{2}$/.test(prev.end || "")) {
-      sections.push({ index: i + 1, start: prev.start, end: prev.end });
+    const start = formatHHMM(prev?.start);
+    const end = formatHHMM(prev?.end);
+    if (start && end) {
+      sections.push({ index: i + 1, start, end });
     } else {
       sections.push(generated[i]);
     }
@@ -199,13 +366,32 @@ export function weeksArrayFromBitmap(bitmap) {
   return out;
 }
 
+function normalizeChineseWeekExpr(text) {
+  let s = String(text || "").trim();
+  // 统一各类范围连接符（到 / 至 / ~ / ～ / — / – / －）为标准连字符
+  s = s.replace(/[到至~～—–－]/g, "-");
+  // 将中文周次数字（一～三十）转为阿拉伯数字，保留「单」「双」等语义字符
+  const digitMap = { "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
+  s = s.replace(/三十/g, "30");
+  s = s.replace(/二十([一二三四五六七八九])/g, (_, d) => String(20 + digitMap[d]));
+  s = s.replace(/二十/g, "20");
+  s = s.replace(/十([一二三四五六七八九])/g, (_, d) => String(10 + digitMap[d]));
+  s = s.replace(/十/g, "10");
+  s = s.replace(/[一二两三四五六七八九]/g, ch => String(digitMap[ch]));
+  return s;
+}
+
 export function parseWeeksInput(text, totalWeeks = 20) {
-  const s = String(text || "").trim();
+  const s = normalizeChineseWeekExpr(text);
   if (!s) return [];
   const set = new Set();
-  for (const rawSeg of s.split(/[,，、;；]+/)) {
+  for (const rawSeg of s.split(/[,，、;；和与跟及]+/)) {
     const odd = /单/.test(rawSeg), even = /双/.test(rawSeg);
-    const seg = rawSeg.replace(/[第周()（）\s单双]/g, "");
+    const seg = rawSeg
+      .replace(/[从自第周的起都每()（）\s单双]/g, "")
+      .replace(/开始|以后|之后|往后/g, "")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
     if (!seg) continue;
     const m = seg.match(/^(\d+)-(\d+)$/);
     if (m) {
@@ -430,11 +616,15 @@ function stripWeekdayTokens(text) {
   return String(text || "").replace(/(?:下|本|这)?(?:星期|礼拜|周)[一二三四五六日天1-7]/g, " ");
 }
 
-export function normalizeChineseSectionNums(text) {
+export function normalizeChineseSectionNums(text, bigSectionRanges = null) {
   let s = stripWeekdayTokens(text);
   const bigMap = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8 };
   s = s.replace(/第([一二三四五六七八1-8])大节/g, (_, k) => {
     const n = bigMap[k] || Number(k);
+    const custom = Array.isArray(bigSectionRanges) ? bigSectionRanges[n - 1] : null;
+    if (Array.isArray(custom) && custom.length >= 2) {
+      return `${custom[0]}-${custom[1]}节`;
+    }
     return `${(n - 1) * 2 + 1}-${n * 2}节`;
   });
   const teens = { "十六": "16", "十五": "15", "十四": "14", "十三": "13", "十二": "12", "十一": "11", "十": "10" };
@@ -447,10 +637,7 @@ export function normalizeChineseSectionNums(text) {
 export function sectionsFromPeriod(text, settings) {
   const s = String(text || "").trim();
   if (!s) return null;
-  const total = settings?.sectionsCount || DEFAULT_SECTIONS_COUNT;
-  const r = { ...DEFAULT_TIME_RULE, ...(settings?.timeRule || {}) };
-  const mCount = Math.min(r.morningCount ?? 4, total);
-  const aCount = Math.min(r.afternoonCount ?? 4, Math.max(0, total - mCount));
+  const { total, morningCount: mCount, afternoonCount: aCount } = getPeriodCounts(settings?.timeRule, settings?.sectionsCount || DEFAULT_SECTIONS_COUNT);
   if (/上午|早上|早八|清晨/.test(s)) return [1, Math.max(1, mCount)];
   if (/下午|午后/.test(s)) {
     const start = Math.min(total, mCount + 1);
@@ -463,9 +650,9 @@ export function sectionsFromPeriod(text, settings) {
   return null;
 }
 
-export function parseSectionRange(text, isEnd) {
+export function parseSectionRange(text, isEnd, bigSectionRanges = null) {
   if (!text) return null;
-  const nums = normalizeChineseSectionNums(text).match(/\d+/g);
+  const nums = normalizeChineseSectionNums(text, bigSectionRanges).match(/\d+/g);
   if (!nums) return null;
   if (nums.length >= 2) return isEnd ? Number(nums[nums.length - 1]) : Number(nums[0]);
   const n = Number(nums[0]);

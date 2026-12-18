@@ -24,6 +24,20 @@ export const DAY_INCLUDE_TOKENS = [
 const CN_DAY_CHAR = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 7, "天": 7 };
 const CN_NUM = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8 };
 
+export function resolveBigSectionByIndex(k, bigSectionRanges = null) {
+  if (!Number.isInteger(k) || k < 1) return null;
+  const custom = Array.isArray(bigSectionRanges) ? bigSectionRanges[k - 1] : null;
+  if (Array.isArray(custom) && custom.length >= 2) {
+    const a = Number(custom[0]), b = Number(custom[1]);
+    if (Number.isInteger(a) && Number.isInteger(b) && a >= 1 && b >= a) return [a, b];
+  }
+  return [(k - 1) * 2 + 1, k * 2];
+}
+
+export function hasBigSectionLabel(text) {
+  return /第([一二三四五六七八1-8])大节/.test(String(text || ""));
+}
+
 export function matchWeekdayCell(cell, { allowBare = false } = {}) {
   const s = String(cell || "").trim();
   if (!s || s.length > 24) return null;
@@ -46,13 +60,13 @@ export function scoreWeekdayRow(row) {
   return count;
 }
 
-export function matchSectionLabel(text) {
+export function matchSectionLabel(text, bigSectionRanges = null) {
   const s = String(text || "").trim();
   if (!s) return null;
-  const big = s.match(/第([一二三四五六七八])大节/);
-  if (big && CN_NUM[big[1]]) {
-    const k = CN_NUM[big[1]];
-    return [(k - 1) * 2 + 1, k * 2];
+  const big = s.match(/第([一二三四五六七八1-8])大节/);
+  if (big) {
+    const k = CN_NUM[big[1]] || Number(big[1]);
+    if (k >= 1 && k <= 8) return resolveBigSectionByIndex(k, bigSectionRanges);
   }
   const range = s.match(/第?\s*(\d{1,2})\s*[-~～,，到至]\s*(\d{1,2})\s*(?:小?节)?/);
   if (range) {
@@ -67,14 +81,14 @@ export function matchSectionLabel(text) {
   return null;
 }
 
-export function parseRowSectionAnchor(leftCells) {
+export function parseRowSectionAnchor(leftCells, bigSectionRanges = null) {
   const cells = (leftCells || []).map(x => String(x || "").trim()).filter(Boolean);
   if (!cells.length) return null;
   for (let i = cells.length - 1; i >= 0; i--) {
-    const hit = matchSectionLabel(cells[i]);
+    const hit = matchSectionLabel(cells[i], bigSectionRanges);
     if (hit) return hit;
   }
-  return matchSectionLabel(cells.join(" "));
+  return matchSectionLabel(cells.join(" "), bigSectionRanges);
 }
 
 const WEEK_EXPR = "(?:\\d+\\s*-\\s*\\d+|\\d+)(?:\\s*[,，、]\\s*(?:\\d+\\s*-\\s*\\d+|\\d+))*";
@@ -159,14 +173,14 @@ export function parseWeeksFromMeta(text, totalWeeks = MAX_TOTAL_WEEKS, { allowBa
   return [];
 }
 
-export function parseSectionsFromMeta(text, { allowBareNumbers = false } = {}) {
+export function parseSectionsFromMeta(text, { allowBareNumbers = false, bigSectionRanges = null } = {}) {
   const s = String(text || "").trim();
   if (!s) return null;
 
-  const big = s.match(/第([一二三四五六七八])大节/);
-  if (big && CN_NUM[big[1]]) {
-    const k = CN_NUM[big[1]];
-    return [(k - 1) * 2 + 1, k * 2];
+  const big = s.match(/第([一二三四五六七八1-8])大节/);
+  if (big) {
+    const k = CN_NUM[big[1]] || Number(big[1]);
+    if (k >= 1 && k <= 8) return resolveBigSectionByIndex(k, bigSectionRanges);
   }
 
   const patterns = [

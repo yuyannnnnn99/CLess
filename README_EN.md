@@ -53,21 +53,21 @@ CLess is a week-view timetable app for university students: import your class sc
 ### Android
 
 1. Download the signed APK (`CLess_*.apk`, arm64, ≈ 14.7 MB) from [cless.captainxq.me](https://cless.captainxq.me/) or [GitHub Releases](https://github.com/zhangxq0606-ctrl/CLess/releases) and install it directly. Updates can be applied in-app via "About CLess → Check updates"; your timetable is preserved.
-2. Tap the corner icon to import a `.xls` / `.xlsx` timetable file exported from your school system (forward it to yourself via WeChat/QQ email first if needed).
-3. Optionally configure an OpenAI-compatible API key (e.g. DeepSeek) in settings to use the one-sentence AI editing; without a key everything still works with manual editing.
+2. If your university does not use the default 4+4+3 timetable, configure your morning/afternoon/evening periods and long-break slots first in Settings (or via one-sentence schedule editing), then tap the corner icon to import a `.xls` / `.xlsx` timetable file exported from your school system (save locally from WeChat/QQ first if needed).
+3. Optionally configure an OpenAI-compatible API key (e.g. DeepSeek) in settings to use one-sentence AI editing for both classes and daily bell schedules; without a key everything still works fully offline with manual editing.
 
 ### iPhone / iPad / any modern browser (no install)
 
-1. Open [cless.captainxq.me/app/](https://cless.captainxq.me/app/) in Safari.
+1. Open [cless.captainxq.me/app/](https://cless.captainxq.me/app/) in Safari (desktop browsers also show subtle translucent prev/next week arrows; mobile uses horizontal swipe).
 2. Use the bottom browser controls to "Add to Home Screen" for a full-screen, offline-capable app.
-3. Import `.xls` / `.xlsx` files from the Files app in the import page.
+3. Align your bell schedule if needed, then import `.xls` / `.xlsx` files from the Files app in the import page.
 
 ---
 
 ## Why CLess
 
-- **Speak, preview, undo**: colloquial rescheduling ("swap weeks", "move to Thursday", "cancel week 8") with a confirm card for every change; edits live on an overlay layer, the original timetable is never destroyed.
-- **Robust local import**: pure client-side JS parsing of multiple `.xls` / `.xlsx` dialects (HTML-disguised `.xls`, XML course lists); AI only fills genuinely ambiguous cells — most imports complete fully offline.
+- **Speak, preview, undo**: colloquial single-week, multi-week, or full-term rescheduling ("weeks 1 to 12", "move to Thursday", "cancel week 8"), full-term week queries, and one-sentence daily bell-schedule configuration (rule-based, pasted full table, or per-slot tweaks) with preview cards and instant undo.
+- **Robust local import & multi-university bell mapping**: pure client-side JS parsing of `.xls` / `.xlsx` dialects (OLE2, XLSX, HTML-disguised `.xls`, XML, course lists) that dynamically maps multi-period blocks ("Period 1–5") from your configured morning/afternoon splits and long breaks; AI only fills genuinely ambiguous cells.
 - **12 themes, calm glass**: 6 light + 6 dark OKLCH-tuned themes with system auto-switching and native Android splash rendering.
 - **Private by design**: no account, no timetable upload; AI keys and updates stay under your control.
 

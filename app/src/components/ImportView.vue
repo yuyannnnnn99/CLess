@@ -66,6 +66,11 @@
             <text v-if="pickedFileName" class="iv-preview-file">{{ pickedFileName }}</text>
           </view>
 
+          <view v-if="usedBigSection" class="iv-map-strip">
+            <text class="iv-map-line">已按当前作息映射大节：{{ bigSectionMapLabel }}</text>
+            <text class="iv-map-link" @click="emit('goSettings')">不符？去调整作息 ›</text>
+          </view>
+
           <view v-if="warnings.length || unparsedCells.length" class="iv-warn-strip">
             <text v-for="(w, i) in warnings" :key="i" class="iv-warn-line">{{ w }}</text>
             <view v-if="unparsedCells.length" class="iv-patch-row">
@@ -143,12 +148,16 @@
 </template>
 
 <script setup>
-import { ref } from "vue";
+import { ref, computed } from "vue";
 import { useScheduleStore, WEEK_NAMES } from "../composables/timetable.js";
 import { parseCourseGridWithAi, parseUnparsedCellsWithAi, weeksText } from "../composables/importer.js";
 import { parseCourseFile } from "../core/xls-parser.js";
 import { pickFile, readLocalFileBase64 } from "../composables/native-picker.js";
-import { applyImportMerge, startDateFromCurrentWeek } from "../core/schedule.js";
+import {
+  applyImportMerge,
+  startDateFromCurrentWeek,
+  formatBigSectionMapText,
+} from "../core/schedule.js";
 
 const MAX_XLS_BYTES = 5 * 1024 * 1024;
 
@@ -164,11 +173,16 @@ const pickedFileName = ref("");
 const previewCourses = ref(null);
 const warnings = ref([]);
 const unparsedCells = ref([]);
+const usedBigSection = ref(false);
 let rawRowsSnapshot = null;
 let rawSpansSnapshot = null;
 const mergeMode = ref("merge");
 const justImported = ref(false);
 const importResultText = ref("");
+
+const bigSectionMapLabel = computed(() =>
+  formatBigSectionMapText(settings.value.timeRule, settings.value.sectionsCount, true)
+);
 
 // 预览列表色条：与导入后课表卡的自动配色一致（按课程名稳定取色）
 function previewColorOf(c) {
@@ -181,6 +195,7 @@ function resetToPick() {
   previewCourses.value = null;
   warnings.value = [];
   unparsedCells.value = [];
+  usedBigSection.value = false;
   rawRowsSnapshot = null;
   rawSpansSnapshot = null;
   pickedFileName.value = "";
@@ -252,7 +267,7 @@ function pickXls() {
   });
 }
 
-function setPreviewResult(courses, extraWarnings = [], fileName = "", extraUnparsed = [], rows = null, rowSpans = null) {
+function setPreviewResult(courses, extraWarnings = [], fileName = "", extraUnparsed = [], rows = null, rowSpans = null, bigFlag = false) {
   const maxSec = Math.max(0, ...(courses || []).map(c => Number(c.endSection) || 0));
   const list = [...(extraWarnings || [])];
   if (maxSec > settings.value.sectionsCount) {
@@ -266,6 +281,7 @@ function setPreviewResult(courses, extraWarnings = [], fileName = "", extraUnpar
   previewCourses.value = courses;
   warnings.value = list;
   unparsedCells.value = Array.isArray(extraUnparsed) ? extraUnparsed : [];
+  usedBigSection.value = Boolean(bigFlag);
   rawRowsSnapshot = rows || null;
   rawSpansSnapshot = rowSpans || null;
   needKey.value = false;
@@ -297,7 +313,10 @@ function parseRawBytes(bytes, size, fileName = "所选文件") {
     if (size > MAX_XLS_BYTES) {
       throw new Error(`文件过大（${Math.round(size / 1024 / 1024)}MB），请确认这是教务导出的课表文件（上限 5MB）`);
     }
-    const parsed = parseCourseFile(bytes, { totalWeeks: settings.value.totalWeeks });
+    const parsed = parseCourseFile(bytes, {
+      totalWeeks: settings.value.totalWeeks,
+      settings: settings.value,
+    });
     uni.hideLoading();
     busy.value = false;
     if (parsed.courses.length > 0) {
@@ -307,7 +326,8 @@ function parseRawBytes(bytes, size, fileName = "所选文件") {
         fileName,
         parsed.unparsedCells || [],
         parsed.rows,
-        parsed.rowSpans
+        parsed.rowSpans,
+        parsed.usedBigSection
       );
       return;
     }
@@ -633,6 +653,27 @@ function shiftCurrentWeek(delta) {
   display: flex;
   flex-direction: column;
   gap: 6rpx;
+}
+.iv-map-strip {
+  margin-bottom: 20rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 16rpx;
+  background: var(--kb-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.iv-map-line {
+  font-size: 22.5rpx;
+  color: var(--kb-text-sub);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.iv-map-link {
+  font-size: 22.5rpx;
+  font-weight: 600;
+  color: var(--kb-accent);
+  align-self: flex-start;
 }
 .iv-warn-line {
   font-size: 23rpx;

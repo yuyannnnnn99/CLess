@@ -31,6 +31,8 @@ export const DEFAULT_TIME_RULE = {
   classDuration: 45,
   breakDuration: 10,
   longBreakAfterMorning2: 20,
+  // 大课间所在节次（如上午 3+2、下午 2+3 为 [3, 7]）；null 表示沿用默认（上午/下午满 3 节时在第 2 节后）
+  longBreakAfter: null,
   fixedDuration: true,
 };
 

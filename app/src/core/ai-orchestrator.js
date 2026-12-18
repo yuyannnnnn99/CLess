@@ -110,7 +110,9 @@ function lookupSessionName(bases, adjustments, sid, fallback = "课程") {
 }
 
 function formatAdjustmentScope(adj) {
-  if (adj.scope?.kind === "from_now_on") return `第 ${adj.scope.startWeek} 周起到学期末`;
+  if (adj.scope?.kind === "from_now_on") {
+    return adj.scope.startWeek <= 1 ? "全学期（第 1 周起）" : `第 ${adj.scope.startWeek} 周起到学期末`;
+  }
   if (adj.scope?.kind === "specific_weeks") return formatWeeksText(adj.scope.weeks);
   return `仅第 ${adj.anchorWeek} 周`;
 }
@@ -124,9 +126,69 @@ function isEventAdjustment(adj, prevAdd = null) {
   );
 }
 
+function formatScheduleLines(preview) {
+  if (!preview || typeof preview !== "object") return [];
+  const after = preview.afterCounts;
+  const lines = [];
+  if (after) {
+    const segs = [`上午 1-${after.morningEnd} 节`];
+    if (after.afternoonCount > 0) segs.push(`下午 ${after.morningEnd + 1}-${after.afternoonEnd} 节`);
+    if (after.eveningCount > 0) segs.push(`晚上 ${after.afternoonEnd + 1}-${after.total} 节`);
+    lines.push(`分段：${segs.join(" · ")}`);
+  }
+  if (preview.afterSummary) {
+    lines.push(`时段：${preview.afterSummary}`);
+  }
+  if (preview.mode === "patch_sections" && Array.isArray(preview.changedSections) && preview.changedSections.length) {
+    const items = preview.changedSections.slice(0, 4).map(x => `第${x.index}节 ${x.before} → ${x.after}`);
+    const more = preview.changedSections.length > 4 ? ` 等 ${preview.changedSections.length} 节` : "";
+    lines.push(`微调：${items.join("；")}${more}`);
+  } else if (preview.mode === "rule") {
+    const lb = preview.longBreakAfter || [];
+    const hasLong = lb.length > 0 && preview.longBreakDuration !== preview.breakDuration;
+    const lbText = hasLong ? `大课间 ${preview.longBreakDuration} 分（第 ${lb.join("、")} 节后）` : "无大课间";
+    lines.push(`课间：每节 ${preview.classDuration} 分 · 普通 ${preview.breakDuration} 分 · ${lbText}`);
+  }
+  if (preview.bigSectionSummary && preview.mode !== "patch_sections") {
+    lines.push(`大节：${preview.bigSectionSummary}`);
+  }
+  return lines;
+}
+
 // 统一确认卡片视图模型（唯一事实源：同时供首页 AI 确认抽屉渲染与单测校验）
 export function buildConfirmViewModel(plan, bases, adjustments, settings) {
   if (!plan || typeof plan !== "object") return null;
+  if (plan.isScheduleTime && plan.schedulePatch) {
+    const preview = plan.schedulePreview || {};
+    const after = preview.afterCounts;
+    const segLabel = after
+      ? (after.eveningCount > 0
+          ? `${after.morningCount}+${after.afternoonCount}+${after.eveningCount}`
+          : `${after.morningCount}+${after.afternoonCount}`)
+      : "";
+    const title = preview.mode === "patch_sections"
+      ? "微调作息时间"
+      : `每日 ${plan.schedulePatch.sectionsCount} 节${segLabel ? " · " + segLabel : ""}`;
+    const lines = Array.isArray(plan.lines) && plan.lines.length ? plan.lines : formatScheduleLines(preview);
+    return {
+      eyebrow: "调整作息",
+      title,
+      barClass: "ai-bar-accent",
+      isEvent: false,
+      isScheduleTime: true,
+      timeText: "",
+      timeSub: "",
+      location: "",
+      scopeText: "",
+      revertLines: [],
+      scheduleLines: lines,
+      sectionPreview: (plan.schedulePatch.sections || []).map(s => ({
+        index: s.index,
+        start: s.start,
+        end: s.end,
+      })),
+    };
+  }
   if (plan.isRevert) {
     const revertIds = plan.revertIds || [];
     const lines = plan.lines || (
@@ -202,6 +264,9 @@ export function buildConfirmViewModel(plan, bases, adjustments, settings) {
 }
 
 export function describePlan(ins, built, bases, adjustments, settings) {
+  if (built.isScheduleTime) {
+    return formatScheduleLines(built.schedulePreview);
+  }
   if (built.isRevert) {
     const targets = built.revertTargets || [];
     const lines = targets.map(a => `撤销：${summarizeAdjustmentBrief(a, bases, adjustments, settings)}`);
@@ -307,6 +372,29 @@ export function evaluateAiInstruction(ins, state, options = {}) {
   }
   if (built.error) {
     return { status: "error", error: built.error, instruction: normalizedIns };
+  }
+  if (built.isScheduleTime) {
+    const lines = describePlan(normalizedIns, built, bases, adjustments, settings);
+    return {
+      status: "confirm_schedule",
+      instruction: normalizedIns,
+      schedulePatch: built.schedulePatch,
+      schedulePreview: built.schedulePreview,
+      lines,
+      confirmView: buildConfirmViewModel(
+        {
+          isScheduleTime: true,
+          schedulePatch: built.schedulePatch,
+          schedulePreview: built.schedulePreview,
+          lines,
+        },
+        bases,
+        adjustments,
+        settings
+      ),
+      conflictWarning: built.warnings?.length ? built.warnings.join("；") : "",
+      warnings: built.warnings || [],
+    };
   }
   if (built.isRevert) {
     const lines = describePlan(normalizedIns, built, bases, adjustments, settings);

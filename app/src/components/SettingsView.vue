@@ -229,36 +229,93 @@
       <SettingsAboutPanel v-else-if="subPanel === 'about'" ref="aboutPanelRef" />
     </view>
 
-    <!-- 底部抽屉：按规律一键排全天（方案 1 去框纯行流样式） -->
+    <!-- 底部抽屉：按规律一键排全天（支持多校自由分段与大课间位置配置） -->
     <view v-if="ruleSheetMounted" class="sv-sheet-mask rule-mask" :class="{ open: ruleSheetOpen }" @click="closeRuleSheet">
-      <view class="sv-sheet" @click.stop>
+      <view class="sv-sheet sv-rule-sheet" @click.stop>
         <view class="sv-ps-head">
           <view class="sv-ps-spacer"></view>
           <text class="sv-ps-title">按规律排全天作息</text>
           <view class="sv-ps-close" @click="closeRuleSheet">×</view>
         </view>
-        <view class="sv-row sv-tap-row" @click="openRuleTimePicker('morningStart', '上午开课时间')">
-          <text class="row-title">上午开课（第 1 节）</text>
-          <text class="row-val-act">{{ ruleForm.morningStart }} ›</text>
+        <scroll-view class="sv-rule-scroll" scroll-y>
+          <view class="sv-row">
+            <text class="row-title">上午节数</text>
+            <view class="stepper">
+              <view class="step-btn" @click="changeRulePeriodCount('morning', -1)">−</view>
+              <text class="step-val">{{ ruleMorningLen }} 节</text>
+              <view class="step-btn" @click="changeRulePeriodCount('morning', 1)">+</view>
+            </view>
+          </view>
+          <view class="sv-row">
+            <text class="row-title">下午节数</text>
+            <view class="stepper">
+              <view class="step-btn" @click="changeRulePeriodCount('afternoon', -1)">−</view>
+              <text class="step-val">{{ ruleAfternoonLen }} 节</text>
+              <view class="step-btn" @click="changeRulePeriodCount('afternoon', 1)">+</view>
+            </view>
+          </view>
+          <view class="sv-row">
+            <view class="row-col">
+              <text class="row-title">晚上节数</text>
+              <text class="row-sub">全天共 {{ ruleTotalCount }} 节（支持 6–16 节）</text>
+            </view>
+            <view class="stepper">
+              <view class="step-btn" @click="changeRulePeriodCount('evening', -1)">−</view>
+              <text class="step-val">{{ ruleEveningLen }} 节</text>
+              <view class="step-btn" @click="changeRulePeriodCount('evening', 1)">+</view>
+            </view>
+          </view>
+
+          <view class="sv-row sv-tap-row" @click="openRuleTimePicker('morningStart', '上午开课时间')">
+            <text class="row-title">上午开课（第 1 节）</text>
+            <text class="row-val-act">{{ ruleForm.morningStart }} ›</text>
+          </view>
+          <view v-if="ruleAfternoonLen > 0" class="sv-row sv-tap-row" @click="openRuleTimePicker('afternoonStart', `下午第 ${ruleAfternoonStartSec} 节开课`)">
+            <text class="row-title">下午开课（第 {{ ruleAfternoonStartSec }} 节）</text>
+            <text class="row-val-act">{{ ruleForm.afternoonStart }} ›</text>
+          </view>
+          <view v-if="ruleEveningLen > 0" class="sv-row sv-tap-row" @click="openRuleTimePicker('eveningStart', `晚上第 ${ruleEveningStartSec} 节开课`)">
+            <text class="row-title">晚上开课（第 {{ ruleEveningStartSec }} 节）</text>
+            <text class="row-val-act">{{ ruleForm.eveningStart }} ›</text>
+          </view>
+          <view class="sv-row sv-tap-row" @click="openValModal('breakDuration')">
+            <text class="row-title">普通课间</text>
+            <text class="row-val-act">{{ ruleForm.breakDuration }} 分钟 ›</text>
+          </view>
+          <view class="sv-row sv-tap-row" @click="openValModal('longBreakAfterMorning2')">
+            <text class="row-title">大课间时长</text>
+            <text class="row-val-act">{{ ruleForm.longBreakAfterMorning2 === ruleForm.breakDuration ? "同普通" : ruleForm.longBreakAfterMorning2 + " 分钟" }} ›</text>
+          </view>
+
+          <view v-if="longBreakGroups.length" class="sv-lb-block">
+            <view class="sv-lb-head">
+              <text class="row-title">大课间位置</text>
+              <text class="sv-lb-summary">{{ ruleLongBreakSummary }}</text>
+            </view>
+            <text class="sv-lb-hint">点选「第几节后」使用大课间时长，可多选或全不选</text>
+            <view v-for="grp in longBreakGroups" :key="grp.key" class="sv-lb-group">
+              <text class="sv-lb-grp-lbl">{{ grp.label }}</text>
+              <view class="sv-lb-chips">
+                <view
+                  v-for="secIdx in grp.items"
+                  :key="secIdx"
+                  class="sv-lb-chip"
+                  :class="{ on: activeRuleLongBreaks.includes(secIdx) }"
+                  @click="toggleLongBreakAfter(secIdx)"
+                >
+                  <text>{{ secIdx }} 节后</text>
+                </view>
+              </view>
+            </view>
+          </view>
+
+          <text v-if="rulePreviewError" class="hint-warn">{{ rulePreviewError }}</text>
+          <text class="rule-preview-line">{{ rulePreviewText }}</text>
+          <text class="sv-rule-big-line">大节映射：{{ ruleBigSectionPreview }}</text>
+        </scroll-view>
+        <view class="sv-rule-foot">
+          <button class="sv-ps-save" @click="applyTimeRule">应用到全部 {{ ruleTotalCount }} 节</button>
         </view>
-        <view class="sv-row sv-tap-row" @click="openRuleTimePicker('afternoonStart', `下午第 ${afternoonStartSec} 节开课`)">
-          <text class="row-title">下午开课（第 {{ afternoonStartSec }} 节）</text>
-          <text class="row-val-act">{{ ruleForm.afternoonStart }} ›</text>
-        </view>
-        <view v-if="hasEveningSections" class="sv-row sv-tap-row" @click="openRuleTimePicker('eveningStart', `晚上第 ${eveningStartSec} 节开课`)">
-          <text class="row-title">晚上开课（第 {{ eveningStartSec }} 节）</text>
-          <text class="row-val-act">{{ ruleForm.eveningStart }} ›</text>
-        </view>
-        <view class="sv-row sv-tap-row" @click="openValModal('breakDuration')">
-          <text class="row-title">普通课间</text>
-          <text class="row-val-act">{{ ruleForm.breakDuration }} 分钟 ›</text>
-        </view>
-        <view class="sv-row sv-tap-row nb" @click="openValModal('longBreakAfterMorning2')">
-          <text class="row-title">第 2、{{ afternoonStartSec + 1 }} 节后大课间</text>
-          <text class="row-val-act">{{ ruleForm.longBreakAfterMorning2 === ruleForm.breakDuration ? "同普通" : ruleForm.longBreakAfterMorning2 + " 分钟" }} ›</text>
-        </view>
-        <text class="rule-preview-line">{{ rulePreviewText }}</text>
-        <button class="sv-ps-save" @click="applyTimeRule">应用到全部 {{ settings.sectionsCount }} 节</button>
       </view>
     </view>
 
@@ -363,14 +420,21 @@
 </template>
 
 <script setup>
-import { ref, computed, onUnmounted } from "vue";
+import { ref, computed, watch, onUnmounted } from "vue";
 import { useScheduleStore, APP_VERSION } from "../composables/timetable.js";
 import { latestUpdateRef } from "../composables/updater.js";
 import {
+  MIN_SECTIONS_COUNT,
+  MAX_SECTIONS_COUNT,
   LIGHT_THEMES,
   DARK_THEMES,
   startDateFromCurrentWeek,
   generateSectionsFromRule,
+  getPeriodCounts,
+  getLongBreakSections,
+  formatBigSectionMapText,
+  normalizeTimeRule,
+  validateSectionsChronology,
   updateSectionTime,
   toMinutes,
   fromMinutes,
@@ -398,7 +462,29 @@ const sectionsOpen = ref(false);
 const aboutPanelRef = ref(null);
 const updateInfo = latestUpdateRef;
 
-const ruleForm = ref({ ...settings.value.timeRule });
+function buildRuleDraft(rule, sectionsCount) {
+  const norm = normalizeTimeRule(rule, sectionsCount);
+  const counts = getPeriodCounts(norm, sectionsCount);
+  return {
+    ...norm,
+    eveningCount: counts.eveningCount,
+    longBreakAfter: Array.isArray(norm.longBreakAfter) ? [...norm.longBreakAfter] : null,
+  };
+}
+
+const ruleSheetMounted = ref(false);
+const ruleSheetOpen = ref(false);
+const ruleForm = ref(buildRuleDraft(settings.value.timeRule, settings.value.sectionsCount));
+
+watch(
+  () => [settings.value.timeRule, settings.value.sectionsCount],
+  ([nextRule, nextCount]) => {
+    if (!ruleSheetMounted.value) {
+      ruleForm.value = buildRuleDraft(nextRule, nextCount);
+    }
+  },
+  { deep: true }
+);
 
 let panelTimer = null;
 let sheetTimer = null;
@@ -452,35 +538,79 @@ const higherSectionWarn = computed(() => {
     : "";
 });
 
-const morningLen = computed(() => Math.min(ruleForm.value.morningCount ?? 4, settings.value.sectionsCount));
-const afternoonLen = computed(() => Math.min(ruleForm.value.afternoonCount ?? 4, Math.max(0, settings.value.sectionsCount - morningLen.value)));
-const afternoonStartSec = computed(() => morningLen.value + 1);
-const eveningStartSec = computed(() => morningLen.value + afternoonLen.value + 1);
-const hasEveningSections = computed(() => settings.value.sectionsCount > morningLen.value + afternoonLen.value);
+const savedCounts = computed(() => getPeriodCounts(settings.value.timeRule, settings.value.sectionsCount));
+const morningLen = computed(() => savedCounts.value.morningCount);
+const afternoonLen = computed(() => savedCounts.value.afternoonCount);
 
-const formatSpanSummary = (secs) => {
-  const mEnd = morningLen.value;
-  const aEnd = mEnd + afternoonLen.value;
+const ruleMorningLen = computed(() => Math.max(1, Number(ruleForm.value.morningCount) || 1));
+const ruleAfternoonLen = computed(() => Math.max(0, Number(ruleForm.value.afternoonCount) || 0));
+const ruleEveningLen = computed(() => Math.max(0, Number(ruleForm.value.eveningCount) || 0));
+const ruleTotalCount = computed(() =>
+  clampInt(ruleMorningLen.value + ruleAfternoonLen.value + ruleEveningLen.value, MIN_SECTIONS_COUNT, MAX_SECTIONS_COUNT, settings.value.sectionsCount)
+);
+const ruleAfternoonStartSec = computed(() => ruleMorningLen.value + 1);
+const ruleEveningStartSec = computed(() => ruleMorningLen.value + ruleAfternoonLen.value + 1);
+
+const activeRuleLongBreaks = computed(() => getLongBreakSections(ruleForm.value, ruleTotalCount.value));
+
+const longBreakGroups = computed(() => {
+  const groups = [];
+  const m = ruleMorningLen.value;
+  const a = ruleAfternoonLen.value;
+  const e = ruleEveningLen.value;
+  if (m >= 2) {
+    groups.push({ key: "am", label: "上午", items: Array.from({ length: m - 1 }, (_, i) => i + 1) });
+  }
+  if (a >= 2) {
+    groups.push({ key: "pm", label: "下午", items: Array.from({ length: a - 1 }, (_, i) => m + i + 1) });
+  }
+  if (e >= 2) {
+    groups.push({ key: "ev", label: "晚上", items: Array.from({ length: e - 1 }, (_, i) => m + a + i + 1) });
+  }
+  return groups;
+});
+
+const ruleLongBreakSummary = computed(() => {
+  const list = activeRuleLongBreaks.value;
+  return list.length ? `第 ${list.join("、")} 节后` : "未设大课间";
+});
+
+const formatSpanSummary = (secs, mEnd = morningLen.value, aLen = afternoonLen.value) => {
+  const aEnd = mEnd + aLen;
   const parts = [];
   if (mEnd > 0 && secs[mEnd - 1]) parts.push(`上午 ${secs[0].start}-${secs[mEnd - 1].end}`);
-  if (afternoonLen.value > 0 && secs[aEnd - 1]) parts.push(`下午 ${secs[mEnd].start}-${secs[aEnd - 1].end}`);
+  if (aLen > 0 && secs[aEnd - 1]) parts.push(`下午 ${secs[mEnd].start}-${secs[aEnd - 1].end}`);
   if (secs.length > aEnd) parts.push(`晚 ${secs[aEnd].start}-${secs[secs.length - 1].end}`);
   return parts.join(" · ");
 };
 
 const ruleBriefSummary = computed(() => {
-  const parts = [`上午 ${ruleForm.value.morningStart}`, `下午 ${ruleForm.value.afternoonStart}`];
-  if (hasEveningSections.value) parts.push(`晚 ${ruleForm.value.eveningStart}`);
-  parts.push(`课间 ${ruleForm.value.breakDuration}/${ruleForm.value.longBreakAfterMorning2} 分`);
+  const { morningCount, afternoonCount, eveningCount } = savedCounts.value;
+  const seg = eveningCount > 0 ? `${morningCount}+${afternoonCount}+${eveningCount}` : `${morningCount}+${afternoonCount}`;
+  const r = settings.value.timeRule || ruleForm.value;
+  const parts = [seg, `${r.morningStart}`];
+  if (afternoonCount > 0) parts.push(`${r.afternoonStart}`);
+  if (eveningCount > 0) parts.push(`${r.eveningStart}`);
+  parts.push(`课间 ${r.breakDuration}/${r.longBreakAfterMorning2} 分`);
   return parts.join(" · ");
 });
 
 const currentSectionsSummary = computed(() => formatSpanSummary(settings.value.sections || []));
 
-const rulePreviewText = computed(() => {
-  const preview = generateSectionsFromRule(ruleForm.value, settings.value.sectionsCount);
-  return "排表预览：" + formatSpanSummary(preview);
+const rulePreviewSections = computed(() => generateSectionsFromRule(ruleForm.value, ruleTotalCount.value));
+
+const rulePreviewError = computed(() => {
+  const v = validateSectionsChronology(rulePreviewSections.value);
+  return v.ok ? "" : v.error;
 });
+
+const rulePreviewText = computed(() =>
+  "排表预览：" + formatSpanSummary(rulePreviewSections.value, ruleMorningLen.value, ruleAfternoonLen.value)
+);
+
+const ruleBigSectionPreview = computed(() =>
+  formatBigSectionMapText(ruleForm.value, ruleTotalCount.value, true)
+);
 
 const groupedSections = computed(() => {
   const secs = settings.value.sections || [];
@@ -675,7 +805,7 @@ function openValModal(key) {
   const meta = {
     classDuration: { title: "每节课时长", min: 10, max: 180 },
     breakDuration: { title: "普通课间时长", min: 0, max: 60 },
-    longBreakAfterMorning2: { title: `第 2 / ${afternoonStartSec.value + 1} 节后大课间`, min: 0, max: 60 },
+    longBreakAfterMorning2: { title: "大课间时长", min: 0, max: 60 },
   }[key];
   if (!meta) return;
   valModal.value = { key, ...meta, val: ruleForm.value[key] ?? 45 };
@@ -709,8 +839,9 @@ function confirmValModal() {
   }
   ruleForm.value[key] = val;
   if (key === "classDuration") {
-    const patch = { timeRule: { ...ruleForm.value } };
-    if (ruleForm.value.fixedDuration) {
+    const nextRule = normalizeTimeRule({ ...settings.value.timeRule, classDuration: val }, settings.value.sectionsCount);
+    const patch = { timeRule: nextRule };
+    if (nextRule.fixedDuration) {
       patch.sections = settings.value.sections.map(s => ({
         ...s,
         end: fromMinutes(toMinutes(s.start) + val),
@@ -815,14 +946,71 @@ function changeTotalWeeks(delta) {
 }
 
 function changeSectionsCount(delta) {
-  store.updateSettings({ sectionsCount: clampInt(settings.value.sectionsCount + delta, 6, 16, settings.value.sectionsCount) });
+  const nextCount = clampInt(settings.value.sectionsCount + delta, MIN_SECTIONS_COUNT, MAX_SECTIONS_COUNT, settings.value.sectionsCount);
+  if (nextCount === settings.value.sectionsCount) return;
+  const nextRule = normalizeTimeRule(settings.value.timeRule, nextCount);
+  store.updateSettings({ sectionsCount: nextCount, timeRule: nextRule });
 }
 
-const ruleSheetMounted = ref(false);
-const ruleSheetOpen = ref(false);
+function changeRulePeriodCount(period, delta) {
+  const curM = ruleMorningLen.value;
+  const curA = ruleAfternoonLen.value;
+  const curE = ruleEveningLen.value;
+  const curTotal = curM + curA + curE;
+
+  if (delta > 0 && curTotal >= MAX_SECTIONS_COUNT) {
+    uni.showToast({ title: `每日最多 ${MAX_SECTIONS_COUNT} 节`, icon: "none" });
+    return;
+  }
+  if (delta < 0 && curTotal <= MIN_SECTIONS_COUNT) {
+    uni.showToast({ title: `每日至少 ${MIN_SECTIONS_COUNT} 节`, icon: "none" });
+    return;
+  }
+
+  let nextM = curM;
+  let nextA = curA;
+  let nextE = curE;
+  if (period === "morning") {
+    nextM = curM + delta;
+    if (nextM < 1) {
+      uni.showToast({ title: "上午至少保留 1 节", icon: "none" });
+      return;
+    }
+  } else if (period === "afternoon") {
+    nextA = curA + delta;
+    if (nextA < 0) return;
+  } else if (period === "evening") {
+    nextE = curE + delta;
+    if (nextE < 0) return;
+  }
+
+  const nextTotal = nextM + nextA + nextE;
+  if (nextTotal < MIN_SECTIONS_COUNT || nextTotal > MAX_SECTIONS_COUNT) return;
+
+  // 若用户已显式自定义大课间位置，按新分段自动过滤越界/午晚休边界
+  const nextDraft = {
+    ...ruleForm.value,
+    morningCount: nextM,
+    afternoonCount: nextA,
+    eveningCount: nextE,
+  };
+  if (Array.isArray(nextDraft.longBreakAfter)) {
+    nextDraft.longBreakAfter = getLongBreakSections(nextDraft, nextTotal);
+  }
+  ruleForm.value = nextDraft;
+}
+
+function toggleLongBreakAfter(secIdx) {
+  const cur = activeRuleLongBreaks.value;
+  const next = cur.includes(secIdx)
+    ? cur.filter(n => n !== secIdx)
+    : [...cur, secIdx].sort((a, b) => a - b);
+  ruleForm.value = { ...ruleForm.value, longBreakAfter: next };
+}
 
 function openRuleSheet() {
   if (ruleSheetTimer) { clearTimeout(ruleSheetTimer); ruleSheetTimer = null; }
+  ruleForm.value = buildRuleDraft(settings.value.timeRule, settings.value.sectionsCount);
   ruleSheetMounted.value = true;
   ruleSheetOpen.value = false;
   ruleSheetTimer = setTimeout(() => {
@@ -842,15 +1030,23 @@ function closeRuleSheet() {
 }
 
 function applyTimeRule() {
-  const nextSecs = generateSectionsFromRule(ruleForm.value, settings.value.sectionsCount);
-  store.updateSettings({ timeRule: { ...ruleForm.value }, sections: nextSecs });
+  const nextCount = ruleTotalCount.value;
+  const nextRule = normalizeTimeRule(ruleForm.value, nextCount);
+  const nextSecs = generateSectionsFromRule(nextRule, nextCount);
+  const check = validateSectionsChronology(nextSecs);
+  if (!check.ok) {
+    uni.showToast({ title: check.error, icon: "none" });
+    return;
+  }
+  store.updateSettings({ sectionsCount: nextCount, timeRule: nextRule, sections: nextSecs });
   closeRuleSheet();
-  uni.showToast({ title: `已更新全部 ${settings.value.sectionsCount} 节作息 ✓`, icon: "none" });
+  uni.showToast({ title: `已更新全部 ${nextCount} 节作息 ✓`, icon: "none" });
 }
 
 function toggleFixedDuration(val) {
-  ruleForm.value.fixedDuration = val;
-  store.updateSettings({ timeRule: { ...ruleForm.value } });
+  const nextRule = normalizeTimeRule({ ...settings.value.timeRule, fixedDuration: val }, settings.value.sectionsCount);
+  ruleForm.value = buildRuleDraft(nextRule, settings.value.sectionsCount);
+  store.updateSettings({ timeRule: nextRule });
   if (!val) sectionsOpen.value = true;
 }
 
@@ -1052,11 +1248,92 @@ defineExpose({
 
 /* 按规律排全天弹层预览与微调展开 */
 .rule-mask { z-index: 105; }
+.sv-rule-sheet {
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+.sv-rule-scroll {
+  height: 58vh;
+  padding-right: 8rpx;
+  box-sizing: border-box;
+}
+.sv-rule-foot {
+  padding-top: 20rpx;
+  border-top: 1rpx solid var(--kb-border);
+  margin-top: 4rpx;
+  flex-shrink: 0;
+}
+.sv-lb-block {
+  padding: 20rpx 0 8rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.sv-lb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+.sv-lb-summary {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--kb-accent);
+}
+.sv-lb-hint {
+  font-size: 21.5rpx;
+  color: var(--kb-text-muted);
+  line-height: 1.4;
+}
+.sv-lb-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+  padding-top: 4rpx;
+}
+.sv-lb-grp-lbl {
+  font-size: 22rpx;
+  color: var(--kb-text-muted);
+  width: 58rpx;
+  flex-shrink: 0;
+  padding-top: 10rpx;
+}
+.sv-lb-chips {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+.sv-lb-chip {
+  padding: 8rpx 18rpx;
+  border-radius: 99rpx;
+  background: var(--kb-bg-input);
+  border: 1rpx solid transparent;
+  font-size: 22.5rpx;
+  color: var(--kb-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+.sv-lb-chip.on {
+  background: var(--kb-bg-subtle);
+  border-color: var(--kb-accent);
+  color: var(--kb-accent);
+  font-weight: 600;
+}
 .rule-preview-line {
+  display: block;
   font-size: 22rpx;
   color: var(--kb-text-muted);
   line-height: 1.5;
-  padding: 18rpx 0 26rpx;
+  padding: 18rpx 0 6rpx;
+  font-variant-numeric: tabular-nums;
+}
+.sv-rule-big-line {
+  display: block;
+  font-size: 21.5rpx;
+  color: var(--kb-text-muted);
+  line-height: 1.5;
+  padding: 0 0 22rpx;
   font-variant-numeric: tabular-nums;
 }
 .sec-groups-wrap { display: flex; flex-direction: column; padding-bottom: 24rpx; }

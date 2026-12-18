@@ -22,12 +22,12 @@ CLess 采用「**零框架纯 JS 核心层** + **`uni-app` Vue 3 跨端界面层
 | 模块 | 职责 |
 |---|---|
 | `constants.js` | 节次/周数上限（6–16 节，1–30 周）、存储结构版本号 `STORAGE_SCHEMA_VERSION`、12 套主题（6 浅 + 6 深）元数据与全局唯一常量 |
-| `time.js` | UTC 日历周次双向换算、周次位图编解码、三段作息生成与中文口语时间/节次换算 |
+| `time.js` | UTC 日历周次双向换算、周次位图编解码、中文周次区间解析、三段作息与可配大课间生成、动态大节小节映射 `getBigSectionRanges`、顺序校验与中文口语时间/节次换算 |
 | `engine.js` | 基准层 + 调整覆盖层周求值 `resolveWeek`、结构化 `ENGINE_ERROR_CODES`、同格冲突并排分栏 `layoutDayColumns`、12 色自动避重、导入合并与备份校验 |
 | `storage-migration.js` | 本地分键存储版本化幂等迁移管线 `migrateStorageSnapshot`（与备份 `schemaVersion` 统一口径，保障跨版本无损升级） |
-| `ai-context.js` | AI 调课/轻查课/事项系统提示词、确定性双周事实上下文构建与严格 JSON 对象提取 |
-| `ai-instruction.js` | 自然语言 JSON 指令按动作拆分的纯函数落库转换（跨周拆对、生效课表二次定位、口语撤销与轻量事项） |
-| `ai-orchestrator.js` | 纯逻辑多轮对话编排引擎（真多轮追问历史、跨周精确冲突预演、唯一确认视图模型 `buildConfirmViewModel` 与异步闭环 `runAiTurn`） |
+| `ai-context.js` | AI 调课/全局改作息/轻查课/事项系统提示词、确定性双周事实 + 全学期课程周次总览 + 当前作息与大节映射上下文构建，以及严格 JSON 对象提取 |
+| `ai-instruction.js` | 自然语言 JSON 指令按动作拆分的纯函数落库转换（跨周拆对、多周/全学期周次护栏、生效课表二次定位、口语撤销、轻量事项与独立走 `settings` 通道的全局作息提案 `buildScheduleTimeProposal`） |
+| `ai-orchestrator.js` | 纯逻辑多轮对话编排引擎（真多轮追问历史、跨周精确冲突预演、作息跨段预警、唯一确认视图模型 `buildConfirmViewModel` 与异步闭环 `runAiTurn`） |
 | `ai-client.js` | 零框架 AI HTTP 路由与容错传输（App 直连、PWA 同域 `/api/chat` 代理回退、`response_format` 自动降级重试） |
 | `release-meta.js` | 纯逻辑语义版本比对、体积格式化、发布元数据解析与更新日志事实源 |
 | `schedule.js` | 核心层完整聚合出口（同时被根目录 `src/model.mjs` 重导出供 Node 单测使用） |
@@ -49,14 +49,14 @@ CLess 采用「**零框架纯 JS 核心层** + **`uni-app` Vue 3 跨端界面层
 ### 界面交互层（`app/src/pages/` 与 `app/src/components/`）
 
 - `App.vue`：持有 12 套主题令牌、12 色课卡变量及全站共享布局/按钮/顶栏原语（`.btn`、`.sub-topbar` 等唯一定义源），由 `scripts/check-css.mjs` 机械封死跨组件全局 CSS 撞名。
-- `pages/index/index.vue`：主周视图常驻壳，负责周课表网格布局、周次浮层、课程详情底抽屉、子页路由与 `onBackPress` 分层返回调度。
+- `pages/index/index.vue`：主周视图常驻壳，负责周课表网格动态分段布局、周次浮层、桌面端半透明切周箭头、课程详情与 AI 确认底抽屉、子页路由与 `onBackPress` 分层返回调度。
 - `components/ImportView.vue`、`CourseEditorView.vue` 与 `SettingsView.vue`（及 `components/settings/` 下主题、AI 配置、课程与调课、关于 CLess 四个子面板）：以全屏滑入组件承载次级界面，内置统一自绘主题 `picker-view` 滚轮。
 
 ---
 
 ## 3. 核心数据契约
 
-- **`SemesterSettings`**：含 `startDate`（第 1 周周一）、`totalWeeks`（1–30）、`sectionsCount`（6–16，默认 11）、`sections`、`timeRule`、`showSaturday`、`showSunday`、`showNonCurrentWeek`、`themeMode`（`system | light | dark`）、`lightTheme`（6 套浅色 ID）、`darkTheme`（6 套深色 ID）与 `aiConfig`。
+- **`SemesterSettings`**：含 `startDate`（第 1 周周一）、`totalWeeks`（1–30）、`sectionsCount`（6–16，默认 11）、`sections`、`timeRule`（含 `morningCount`、`afternoonCount`、三段开课时间、课长/课间及可配大课间位置 `longBreakAfter`）、`showSaturday`、`showSunday`、`showNonCurrentWeek`、`themeMode`（`system | light | dark`）、`lightTheme`（6 套浅色 ID）、`darkTheme`（6 套深色 ID）与 `aiConfig`。
 - **`BaseSession`**：排课基本单元，含 `id`、`course`、`teacher`、`location`、`note`、`weekday`（1–7）、`startSection`、`endSection`、`weeks`（长度等于 `totalWeeks` 的 0/1 位图）、`source`（`import | manual`）、`kind`（`course | event`）与 `colorIndex`（0–11）。
 - **`Adjustment`**：覆盖层条目，含 `id`、`type`（`reschedule | cancel | swap | add`）、`status`（`active | reverted`）、`anchorWeek`、`scope`（`this_week_only | from_now_on | specific_weeks`）、`target`、`swapWith` 与 `change`。历史 `reverted` 条目按上限自动修剪且绝不裁剪 `active` 记录。
 - **`resolveWeek(bases, adjustments, settings, week)`**：纯函数输出 `{ sessions, nonCurrentSessions, conflicts }`。

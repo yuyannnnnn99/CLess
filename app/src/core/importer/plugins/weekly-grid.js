@@ -4,6 +4,7 @@ import { mergeImportedCourses } from "../../engine.js";
 import {
   matchWeekdayCell,
   parseRowSectionAnchor,
+  hasBigSectionLabel,
   parseWeeksFromMeta,
   parseSectionsFromMeta,
   hasWeekOrMetaLine,
@@ -53,7 +54,7 @@ function splitCellIntoBlocks(cell) {
   return out;
 }
 
-function parseBlockToCourse(block, weekday, fallbackSec, totalWeeks) {
+function parseBlockToCourse(block, weekday, fallbackSec, totalWeeks, bigSectionRanges = null) {
   const lines = block.split("\n").map(s => s.trim()).filter(Boolean);
   if (lines.length === 0) return null;
   if (/^备注[：:]/.test(lines[0])) return null;
@@ -63,7 +64,7 @@ function parseBlockToCourse(block, weekday, fallbackSec, totalWeeks) {
     const parts = lines[0].split("/").map(s => s.trim()).filter(Boolean);
     if (parts.length >= 2 && hasWeekOrMetaLine(lines[0])) {
       const weeks = parseWeeksFromMeta(lines[0], totalWeeks);
-      const sec = parseSectionsFromMeta(lines[0]) || fallbackSec;
+      const sec = parseSectionsFromMeta(lines[0], { bigSectionRanges }) || fallbackSec;
       if (weeks.length && sec) {
         return {
           course: cleanCourseTitle(parts[0]),
@@ -116,7 +117,7 @@ function parseBlockToCourse(block, weekday, fallbackSec, totalWeeks) {
     location = afterLines.join(" ");
   }
 
-  const sec = parseSectionsFromMeta(block) || fallbackSec;
+  const sec = parseSectionsFromMeta(block, { bigSectionRanges }) || fallbackSec;
   const weeks = parseWeeksFromMeta(meta, totalWeeks);
   if (!sec || weeks.length === 0) return null;
 
@@ -146,18 +147,21 @@ function locateWeekdayHeader(rows) {
   return null;
 }
 
-export function extractWeeklyGridDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, rowSpans = null } = {}) {
+export function extractWeeklyGridDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, rowSpans = null, bigSectionRanges = null } = {}) {
   if (!Array.isArray(rows) || rows.length === 0) {
-    return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0 };
+    return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0, usedBigSection: false };
   }
   const header = locateWeekdayHeader(rows);
-  if (!header) return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0 };
+  if (!header) return { courses: [], unparsedCells: [], warnings: [], maxRawSection: 0, usedBigSection: false };
 
   const { headRow, colDay } = header;
   const firstDayCol = colDay.findIndex(Boolean);
   const rowAnchors = [];
+  let usedBigSection = false;
   for (let r = headRow + 1; r < rows.length; r++) {
-    rowAnchors[r] = parseRowSectionAnchor(rows[r].slice(0, Math.max(1, firstDayCol)));
+    const leftCells = rows[r].slice(0, Math.max(1, firstDayCol));
+    if (leftCells.some(c => hasBigSectionLabel(c))) usedBigSection = true;
+    rowAnchors[r] = parseRowSectionAnchor(leftCells, bigSectionRanges);
   }
 
   const rawCourses = [];
@@ -191,7 +195,8 @@ export function extractWeeklyGridDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, ro
       const failedBlocks = [];
       for (const block of blocks) {
         if (isNoiseCell(block)) continue;
-        const cour = parseBlockToCourse(block, weekday, fallbackSec, totalWeeks);
+        if (hasBigSectionLabel(block)) usedBigSection = true;
+        const cour = parseBlockToCourse(block, weekday, fallbackSec, totalWeeks, bigSectionRanges);
         if (cour) {
           if (cour.endSection > maxRawSection) maxRawSection = cour.endSection;
           rawCourses.push(cour);
@@ -214,7 +219,7 @@ export function extractWeeklyGridDetail(rows, { totalWeeks = MAX_TOTAL_WEEKS, ro
   }
 
   const courses = mergeImportedCourses(rawCourses, { maxSection: MAX_SECTIONS_COUNT });
-  return { courses, unparsedCells, warnings: [], maxRawSection };
+  return { courses, unparsedCells, warnings: [], maxRawSection, usedBigSection };
 }
 
 export const weeklyGridPlugin = {
@@ -229,6 +234,7 @@ export const weeklyGridPlugin = {
     return extractWeeklyGridDetail(doc.rows, {
       totalWeeks: ctx.totalWeeks ?? MAX_TOTAL_WEEKS,
       rowSpans: doc.rowSpans || null,
+      bigSectionRanges: ctx.bigSectionRanges || null,
     });
   },
 };

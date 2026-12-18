@@ -1,5 +1,6 @@
 // 插件化导入注册表与统一解析管线（开源共建接口：新增教务适配只需注册独立插件，不改主干）
 import { WEEK_NAMES, MAX_SECTIONS_COUNT, MAX_TOTAL_WEEKS } from "../constants.js";
+import { getBigSectionRanges } from "../time.js";
 import { decodeCourseDocument } from "./decoders.js";
 import { weeklyGridPlugin } from "./plugins/weekly-grid.js";
 import { listTablePlugin } from "./plugins/list-table.js";
@@ -82,10 +83,26 @@ export function formatUnparsedCellsForAi(unparsedCells, rows = null, rowSpans = 
   return lines.join("\n").slice(0, maxChars);
 }
 
+function resolveBigSectionRangesFromOptions(options = {}) {
+  if (Array.isArray(options?.bigSectionRanges) && options.bigSectionRanges.length > 0) {
+    return options.bigSectionRanges;
+  }
+  if (options?.settings && typeof options.settings === "object") {
+    return getBigSectionRanges(options.settings.timeRule, options.settings.sectionsCount);
+  }
+  if (options?.timeRule && typeof options.timeRule === "object") {
+    return getBigSectionRanges(options.timeRule, options.sectionsCount);
+  }
+  return null;
+}
+
 // 兼容旧单函数直调入口（先网格后清单）
 export function extractCoursesFromGrid(rows, options = {}) {
   const doc = { format: "grid", rows: rows || [], rowSpans: options.rowSpans || null, colSpans: null, imageCount: 0 };
-  const ctx = { totalWeeks: options.totalWeeks ?? MAX_TOTAL_WEEKS };
+  const ctx = {
+    totalWeeks: options.totalWeeks ?? MAX_TOTAL_WEEKS,
+    bigSectionRanges: resolveBigSectionRangesFromOptions(options),
+  };
   for (const plugin of plugins) {
     if (plugin.match(doc) > 0) {
       const res = plugin.extract(doc, ctx);
@@ -111,7 +128,8 @@ export function parseCourseFile(bytesOrText, options = {}) {
     throw new Error("检测到该文件为图片版课表，暂不支持直接识别，请在教务系统导出文字版 Excel（.xls / .xlsx）");
   }
 
-  const ctx = { totalWeeks: options.totalWeeks ?? MAX_TOTAL_WEEKS };
+  const bigSectionRanges = resolveBigSectionRangesFromOptions(options);
+  const ctx = { totalWeeks: options.totalWeeks ?? MAX_TOTAL_WEEKS, bigSectionRanges };
   const matched = plugins
     .map(plugin => ({ plugin, score: Number(plugin.match(doc)) || 0 }))
     .filter(x => x.score > 0)
@@ -124,6 +142,7 @@ export function parseCourseFile(bytesOrText, options = {}) {
     unparsedCells: [],
     warnings: [...(doc.warnings || [])],
     maxRawSection: 0,
+    usedBigSection: false,
   };
 
   for (const { plugin } of matched) {
@@ -140,6 +159,7 @@ export function parseCourseFile(bytesOrText, options = {}) {
         unparsedCells,
         warnings: [...(doc.warnings || []), ...warnings],
         maxRawSection,
+        usedBigSection: Boolean(out?.usedBigSection),
       };
     }
   }
@@ -170,5 +190,6 @@ export function parseCourseFile(bytesOrText, options = {}) {
     extractorName: best.extractorName,
     unparsedCells: best.unparsedCells,
     warnings,
+    usedBigSection: best.usedBigSection,
   };
 }

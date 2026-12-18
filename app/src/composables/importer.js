@@ -1,8 +1,19 @@
 // 课表导入 AI 兜底：未知怪表全表整理 + 机械解析漏认单元格的局部 AI 补洞
 import { getSettingsSnapshot } from "./timetable.js";
 import { requestJsonChat, requireAiConfig } from "./ai.js";
-import { formatWeeksText, mergeImportedCourses } from "../core/schedule.js";
+import {
+  formatWeeksText,
+  mergeImportedCourses,
+  getPeriodCounts,
+  formatBigSectionMapText,
+} from "../core/schedule.js";
 import { formatUnparsedCellsForAi } from "../core/xls-parser.js";
+
+function buildImportScheduleHint(settings) {
+  const counts = getPeriodCounts(settings?.timeRule, settings?.sectionsCount);
+  const bigMap = formatBigSectionMapText(settings?.timeRule, counts.total);
+  return `学期共${settings.totalWeeks}周，每日${counts.total}节（上午${counts.morningCount}节、下午${counts.afternoonCount}节、晚上${counts.eveningCount}节）；大节对应小节：${bigMap}。`;
+}
 
 export const IMPORT_PROMPT = `你是大学课表解析器。输入是从教务导出的课表文件中提取出来的纯文本表格（可能是「周一~周日二维网格」或「每行一门课的清单明细表」），按行用 | 分隔列、同一格多行用 / 分隔，[跨N行] 表示该单元格纵向合并了 N 行。请提取所有课程，输出严格的 JSON，不要输出任何其他内容。
 
@@ -27,7 +38,7 @@ export const IMPORT_PROMPT = `你是大学课表解析器。输入是从教务�
 1. 只依据表格里的真实信息提取，禁止编造。一个格子里可能有多门课，要拆开输出。
 2. 若输入是「每行一门课的清单明细表」（表头含课程名称/星期/节次/周次/教室等列），按行逐条提取；合并单元格导致下几行课程名为空时，沿用上方同一门课的课程名与教师。
 3. 单双周标记：{第1-16周|单周} / 1-16(单) → 奇数周数组；(双) → 偶数周数组。
-4. 节次优先取格内标记，若格内没写则按所在行的行首节次（如第1-2节、第一大节=1-2节）结合 [跨N行] 推算。
+4. 节次优先取格内标记，若格内没写则严格按输入中提供的「大节对应小节」映射与行首节次结合 [跨N行] 推算。
 5. 表头可能是 星期一/周一/Monday，统一映射到 1-7。
 6. 同一门课同名多次出现（不同周次/地点）保留为多条记录。
 7. 解析不出的格子放 warnings，不要猜。`;
@@ -41,7 +52,7 @@ export async function parseCourseGridWithAi(gridText) {
     model: cfg.model,
     messages: [
       { role: "system", content: IMPORT_PROMPT },
-      { role: "user", content: `学期共${settings.totalWeeks}周，每日${settings.sectionsCount}节。以下是已去除样式杂质的课表纯文本：\n${clean}` },
+      { role: "user", content: `${buildImportScheduleHint(settings)}以下是已去除样式杂质的课表纯文本：\n${clean}` },
     ],
     temperature: 0,
   }, 120000);
@@ -66,7 +77,7 @@ export async function parseUnparsedCellsWithAi(unparsedCells, existingCourses = 
     model: cfg.model,
     messages: [
       { role: "system", content: IMPORT_PROMPT },
-      { role: "user", content: `学期共${settings.totalWeeks}周，每日${settings.sectionsCount}节。\n${payload}` },
+      { role: "user", content: `${buildImportScheduleHint(settings)}\n${payload}` },
     ],
     temperature: 0,
   }, 90000);
