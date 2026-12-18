@@ -25,9 +25,9 @@ CLess 采用「**零框架纯 JS 核心层** + **`uni-app` Vue 3 跨端界面层
 | `time.js` | UTC 日历周次双向换算、周次位图编解码、中文周次区间解析、三段作息与可配大课间生成、动态大节小节映射 `getBigSectionRanges`、顺序校验与中文口语时间/节次换算 |
 | `engine.js` | 基准层 + 调整覆盖层周求值 `resolveWeek`、结构化 `ENGINE_ERROR_CODES`、同格冲突并排分栏 `layoutDayColumns`、12 色自动避重、导入合并与备份校验 |
 | `storage-migration.js` | 本地分键存储版本化幂等迁移管线 `migrateStorageSnapshot`（与备份 `schemaVersion` 统一口径，保障跨版本无损升级） |
-| `ai-context.js` | AI 调课/全局改作息/轻查课/事项系统提示词、确定性双周事实 + 全学期课程周次总览 + 当前作息与大节映射上下文构建，以及严格 JSON 对象提取 |
-| `ai-instruction.js` | 自然语言 JSON 指令按动作拆分的纯函数落库转换（跨周拆对、多周/全学期周次护栏、生效课表二次定位、口语撤销、轻量事项与独立走 `settings` 通道的全局作息提案 `buildScheduleTimeProposal`） |
-| `ai-orchestrator.js` | 纯逻辑多轮对话编排引擎（真多轮追问历史、跨周精确冲突预演、作息跨段预警、唯一确认视图模型 `buildConfirmViewModel` 与异步闭环 `runAiTurn`） |
+| `ai-context.js` | AI 调课/轻查课/事项系统提示词、确定性双周事实 + 全学期课程周次总览 + 当前作息与大节映射上下文构建，以及严格 JSON 对象提取 |
+| `ai-instruction.js` | 自然语言 JSON 指令按动作拆分的纯函数落库转换（跨周拆对、多周/全学期周次护栏、生效课表二次定位、口语撤销与轻量事项） |
+| `ai-orchestrator.js` | 纯逻辑多轮对话编排引擎（真多轮追问历史、跨周精确冲突预演、唯一确认视图模型 `buildConfirmViewModel` 与异步闭环 `runAiTurn`） |
 | `ai-client.js` | 零框架 AI HTTP 路由与容错传输（App 直连、PWA 同域 `/api/chat` 代理回退、`response_format` 自动降级重试） |
 | `release-meta.js` | 纯逻辑语义版本比对、体积格式化、发布元数据解析与更新日志事实源 |
 | `schedule.js` | 核心层完整聚合出口（同时被根目录 `src/model.mjs` 重导出供 Node 单测使用） |

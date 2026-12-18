@@ -47,21 +47,11 @@ export function useAiDialog({ store, viewWeek, collapseAiDock }) {
     if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
     clearFeedback();
     const ids = Array.isArray(adjIds) ? adjIds : [adjIds];
-    undoToast.value = { adjIds: ids, prevSettingsSnapshot: null, text };
+    undoToast.value = { adjIds: ids, text };
     undoTimer = setTimeout(() => {
       undoToast.value = null;
       undoTimer = null;
     }, 5000);
-  }
-
-  function showScheduleUndoToast(prevSettingsSnapshot, text) {
-    if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
-    clearFeedback();
-    undoToast.value = { adjIds: [], prevSettingsSnapshot, text };
-    undoTimer = setTimeout(() => {
-      undoToast.value = null;
-      undoTimer = null;
-    }, 6000);
   }
 
   function dismissUndoToast() {
@@ -70,15 +60,8 @@ export function useAiDialog({ store, viewWeek, collapseAiDock }) {
   }
 
   function undoToastAction() {
-    const current = undoToast.value;
+    const ids = undoToast.value?.adjIds;
     dismissUndoToast();
-    if (!current) return;
-    if (current.prevSettingsSnapshot) {
-      store.updateSettings(current.prevSettingsSnapshot);
-      setFeedback("已撤销作息调整");
-      return;
-    }
-    const ids = current.adjIds;
     if (!ids || !ids.length) return;
     store.revertAdjustments(ids);
     setFeedback("已撤销调整");
@@ -162,18 +145,6 @@ export function useAiDialog({ store, viewWeek, collapseAiDock }) {
       });
       return;
     }
-    if (res.status === "confirm_schedule") {
-      aiHistory = [];
-      setPendingModal({
-        instruction: res.instruction,
-        isScheduleTime: true,
-        schedulePatch: res.schedulePatch,
-        schedulePreview: res.schedulePreview,
-        lines: res.lines || [],
-        conflictWarning: res.conflictWarning || "",
-      });
-      return;
-    }
     if (res.status === "confirm_revert") {
       aiHistory = [];
       setPendingModal({
@@ -246,26 +217,6 @@ export function useAiDialog({ store, viewWeek, collapseAiDock }) {
   }
 
   function applyPending() {
-    if (pending.value?.isScheduleTime && pending.value.schedulePatch) {
-      const prevSettingsSnapshot = {
-        sectionsCount: settings.value.sectionsCount,
-        timeRule: {
-          ...settings.value.timeRule,
-          longBreakAfter: Array.isArray(settings.value.timeRule?.longBreakAfter)
-            ? [...settings.value.timeRule.longBreakAfter]
-            : (settings.value.timeRule?.longBreakAfter ?? null),
-        },
-        sections: (settings.value.sections || []).map(s => ({ ...s })),
-      };
-      const nextCount = pending.value.schedulePatch.sectionsCount;
-      store.updateSettings(pending.value.schedulePatch);
-      dismissPending();
-      phrase.value = "";
-      reply.value = "";
-      collapseAiDock(true);
-      showScheduleUndoToast(prevSettingsSnapshot, `已更新作息（共 ${nextCount} 节）`);
-      return;
-    }
     if (pending.value?.isRevert) {
       const ids = pending.value.revertIds || [];
       if (!ids.length) return;

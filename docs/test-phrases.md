@@ -38,5 +38,5 @@
 ## 实测记录与评测演进
 
 - **阶段一基线（2026-12-04，deepseek-chat）**：**10/10 通过**（达标线 ≥8），验证大模型可稳定输出统一结构化调课 JSON。首跑 1/10 系判分脚本把合理反问判错及提示词过度追问所致，校准判分尺子后全过；#9「补课」在阶段二起已修正为新增单周会话（`add`，现行契约见 [ARCHITECTURE.md](ARCHITECTURE.md)）。
-- **现行分层评测集（28 句，见 [test-phrases.mjs](../test-phrases.mjs)）**：在原阶段一扩展 12 句回归与 10 句底座闭环用例（二次调课定位、轻量事项 `kind: "event"`、相对节次偏移、口语撤销 `revert` 与跨周查课）基础上，新增 6 句多校全局作息调整（`update_schedule_time`）、防误触对抗句、全学期周次查课与多周区间一次性调课用例，串联纯逻辑编排 `runAiTurn` 与落库求值校验。
+- **现行分层评测集（24 句，见 [test-phrases.mjs](../test-phrases.mjs)）**：在原阶段一扩展 12 句回归与 10 句底座闭环用例（二次调课定位、轻量事项 `kind: "event"`、相对节次偏移、口语撤销 `revert` 与跨周查课）基础上，新增 2 句全学期周次查课与多周区间一次性调课用例，串联纯逻辑编排 `runAiTurn` 与落库求值校验。
 - **复跑方式**：在根目录配置 `.env.local`（`API_KEY`、`API_BASE`、`API_MODEL`，不进 git）后执行 `node test-phrases.mjs`。

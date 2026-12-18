@@ -5,7 +5,6 @@ import { readFileSync, existsSync } from "node:fs";
 import {
   extractJsonObject,
   generateSectionsFromRule,
-  validateSectionsChronology,
   resolveWeek,
   makeWeeks,
   runAiTurn,
@@ -69,7 +68,7 @@ const PRESET_ADJUSTMENTS = [
   },
 ];
 
-// ---------- 28 句分层评测集（原 22 句回归 + 4 句作息调整 + 2 句全学期周次查课与多周调课） ----------
+// ---------- 24 句分层评测集（原 22 句回归 + 2 句全学期周次查课与多周调课） ----------
 const CASES = [
   // 原阶段一 + 扩展 12 句
   { phrase: "周三第三四节的计算机网络换到周五下午，教室换成 B 楼 302", expectAction: "reschedule" },
@@ -96,12 +95,6 @@ const CASES = [
   { phrase: "明天有什么课", expectAction: "query", viewWeek: 12, checkResult: (r) => r.status === "query" && r.reply.includes("高") },
   { phrase: "这学期大学英语还剩几节课", expectAction: "query", checkResult: (r) => r.status === "query" && /\d+/.test(r.reply) },
   { phrase: "周三第三四节在图书馆有个小组讨论", expectAction: "add", checkResult: (r) => r.status === "confirm" && r.adjustments[0].target.kind === "event" && Boolean(r.conflictWarning) },
-
-  // 新增 4 句：全局作息调整（多校不对称分段、单参数改开课、模糊追问）+ 防误触对抗句
-  { phrase: "我们学校上午5节(3+2)、下午5节(2+3)、晚上3节，上午8点、下午2点、晚上7点上课，每节45分钟，普通课间5分钟，大课间15分钟", expectAction: "update_schedule_time", checkResult: (r) => r.status === "confirm_schedule" && r.schedulePatch?.sectionsCount === 13 && r.schedulePatch?.timeRule?.morningCount === 5 && r.schedulePatch?.timeRule?.afternoonCount === 5 },
-  { phrase: "把下午开课时间改成两点半", expectAction: "update_schedule_time", checkResult: (r) => r.status === "confirm_schedule" && r.schedulePatch?.timeRule?.afternoonStart === "14:30" },
-  { phrase: "帮我改一下作息表", expectAmbiguous: true },
-  { phrase: "从下周开始高等数学都改成早上8点半上", expectAction: "reschedule", checkResult: (r) => r.status === "confirm" && Array.isArray(r.adjustments) && r.adjustments.length > 0 },
 
   // 新增 2 句：停在单周视图查全学期周次 + 跨多周一次性调课
   { phrase: "计算机网络上第几周到第几周", expectAction: "query", checkResult: (r) => r.status === "query" && /1/.test(r.reply) && /16/.test(r.reply) },
@@ -148,11 +141,6 @@ function gradeCase(c, res) {
 
   if (res.status === "error" && !c.allowNotFound) {
     issues.push(`编排报错: ${res.error}`);
-  }
-
-  if (res.status === "confirm_schedule" && res.schedulePatch?.sections?.length) {
-    const chk = validateSectionsChronology(res.schedulePatch.sections);
-    if (!chk.ok) issues.push(`作息时间校验异常: ${chk.error}`);
   }
 
   if (res.status === "confirm" && res.adjustments?.length) {

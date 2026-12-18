@@ -221,7 +221,7 @@
                 @input="phrase = $event.detail.value"
                 @focus="onInputFocus"
                 @blur="onInputBlur"
-                placeholder="说一句话改课或调作息"
+                placeholder="说一句话改课表"
                 confirm-type="send"
                 @confirm="submitPhrase()"
               />
@@ -303,7 +303,7 @@
                 class="follow-input"
                 :value="reply"
                 @input="reply = $event.detail.value"
-                placeholder="补充课程、节次或作息信息"
+                placeholder="补充课程名、星期或节次"
                 confirm-type="send"
                 @confirm="submitPhrase(true)"
               />
@@ -333,21 +333,7 @@
               <text v-if="pendingConfirmView.isEvent" class="detail-event-tag">事项</text>
             </view>
 
-            <view v-if="pendingConfirmView.isScheduleTime" class="ai-sched-wrap">
-              <view class="ai-sched-list">
-                <text v-for="(line, i) in pendingConfirmView.scheduleLines" :key="i" class="ai-sched-line">{{ line }}</text>
-              </view>
-              <scroll-view v-if="pendingConfirmView.sectionPreview?.length" class="ai-sched-scroll" scroll-y>
-                <view class="ai-sched-grid">
-                  <view v-for="sec in pendingConfirmView.sectionPreview" :key="sec.index" class="ai-sched-cell">
-                    <text class="ai-sched-idx">{{ sec.index }}</text>
-                    <text class="ai-sched-time">{{ sec.start }}-{{ sec.end }}</text>
-                  </view>
-                </view>
-              </scroll-view>
-            </view>
-
-            <view v-else-if="pendingConfirmView.revertLines.length" class="ai-revert-list">
+            <view v-if="pendingConfirmView.revertLines.length" class="ai-revert-list">
               <text v-for="(line, i) in pendingConfirmView.revertLines" :key="i" class="ai-revert-line">{{ line }}</text>
             </view>
 
@@ -377,7 +363,7 @@
 
             <view class="sheet-actions ai-sheet-actions">
               <button class="btn ai-btn-cancel flex1" @click="dismissPending">取消</button>
-              <button class="btn ai-btn-ok flex1" @click="applyPending">{{ pending.isRevert ? "确认撤销" : (pending.isScheduleTime ? "确认应用" : "确认") }}</button>
+              <button class="btn ai-btn-ok flex1" @click="applyPending">{{ pending.isRevert ? "确认撤销" : "确认" }}</button>
             </view>
           </template>
         </view>
@@ -1675,53 +1661,6 @@ function onEditorDeleted() {
   font-size: 28rpx;
   color: var(--kb-text-main);
   line-height: 1.5;
-}
-.ai-sched-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 18rpx;
-}
-.ai-sched-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10rpx;
-}
-.ai-sched-line {
-  font-size: 26rpx;
-  color: var(--kb-text-main);
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-}
-.ai-sched-scroll {
-  max-height: 280rpx;
-  background: var(--kb-bg-subtle);
-  border-radius: 18rpx;
-  padding: 14rpx 18rpx;
-  box-sizing: border-box;
-}
-.ai-sched-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10rpx 20rpx;
-}
-.ai-sched-cell {
-  width: calc(50% - 10rpx);
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  font-variant-numeric: tabular-nums;
-}
-.ai-sched-idx {
-  width: 34rpx;
-  font-size: 22rpx;
-  font-weight: 600;
-  color: var(--kb-accent);
-  text-align: right;
-  flex-shrink: 0;
-}
-.ai-sched-time {
-  font-size: 23rpx;
-  color: var(--kb-text-sub);
 }
 .ai-query-text {
   display: block;

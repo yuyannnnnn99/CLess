@@ -229,7 +229,7 @@
       <SettingsAboutPanel v-else-if="subPanel === 'about'" ref="aboutPanelRef" />
     </view>
 
-    <!-- 底部抽屉：按规律一键排全天（支持多校自由分段与大课间位置配置） -->
+    <!-- 底部抽屉：按规律一键排全天（三段式节次条直操版，支持多校自由分段与点缝设大课间） -->
     <view v-if="ruleSheetMounted" class="sv-sheet-mask rule-mask" :class="{ open: ruleSheetOpen }" @click="closeRuleSheet">
       <view class="sv-sheet sv-rule-sheet" @click.stop>
         <view class="sv-ps-head">
@@ -237,85 +237,60 @@
           <text class="sv-ps-title">按规律排全天作息</text>
           <view class="sv-ps-close" @click="closeRuleSheet">×</view>
         </view>
-        <scroll-view class="sv-rule-scroll" scroll-y>
-          <view class="sv-row">
-            <text class="row-title">上午节数</text>
-            <view class="stepper">
-              <view class="step-btn" @click="changeRulePeriodCount('morning', -1)">−</view>
-              <text class="step-val">{{ ruleMorningLen }} 节</text>
-              <view class="step-btn" @click="changeRulePeriodCount('morning', 1)">+</view>
-            </view>
-          </view>
-          <view class="sv-row">
-            <text class="row-title">下午节数</text>
-            <view class="stepper">
-              <view class="step-btn" @click="changeRulePeriodCount('afternoon', -1)">−</view>
-              <text class="step-val">{{ ruleAfternoonLen }} 节</text>
-              <view class="step-btn" @click="changeRulePeriodCount('afternoon', 1)">+</view>
-            </view>
-          </view>
-          <view class="sv-row">
-            <view class="row-col">
-              <text class="row-title">晚上节数</text>
-              <text class="row-sub">全天共 {{ ruleTotalCount }} 节（支持 6–16 节）</text>
-            </view>
-            <view class="stepper">
-              <view class="step-btn" @click="changeRulePeriodCount('evening', -1)">−</view>
-              <text class="step-val">{{ ruleEveningLen }} 节</text>
-              <view class="step-btn" @click="changeRulePeriodCount('evening', 1)">+</view>
-            </view>
-          </view>
 
-          <view class="sv-row sv-tap-row" @click="openRuleTimePicker('morningStart', '上午开课时间')">
-            <text class="row-title">上午开课（第 1 节）</text>
-            <text class="row-val-act">{{ ruleForm.morningStart }} ›</text>
-          </view>
-          <view v-if="ruleAfternoonLen > 0" class="sv-row sv-tap-row" @click="openRuleTimePicker('afternoonStart', `下午第 ${ruleAfternoonStartSec} 节开课`)">
-            <text class="row-title">下午开课（第 {{ ruleAfternoonStartSec }} 节）</text>
-            <text class="row-val-act">{{ ruleForm.afternoonStart }} ›</text>
-          </view>
-          <view v-if="ruleEveningLen > 0" class="sv-row sv-tap-row" @click="openRuleTimePicker('eveningStart', `晚上第 ${ruleEveningStartSec} 节开课`)">
-            <text class="row-title">晚上开课（第 {{ ruleEveningStartSec }} 节）</text>
-            <text class="row-val-act">{{ ruleForm.eveningStart }} ›</text>
-          </view>
-          <view class="sv-row sv-tap-row" @click="openValModal('breakDuration')">
-            <text class="row-title">普通课间</text>
-            <text class="row-val-act">{{ ruleForm.breakDuration }} 分钟 ›</text>
-          </view>
-          <view class="sv-row sv-tap-row" @click="openValModal('longBreakAfterMorning2')">
-            <text class="row-title">大课间时长</text>
-            <text class="row-val-act">{{ ruleForm.longBreakAfterMorning2 === ruleForm.breakDuration ? "同普通" : ruleForm.longBreakAfterMorning2 + " 分钟" }} ›</text>
-          </view>
-
-          <view v-if="longBreakGroups.length" class="sv-lb-block">
-            <view class="sv-lb-head">
-              <text class="row-title">大课间位置</text>
-              <text class="sv-lb-summary">{{ ruleLongBreakSummary }}</text>
-            </view>
-            <text class="sv-lb-hint">点选「第几节后」使用大课间时长，可多选或全不选</text>
-            <view v-for="grp in longBreakGroups" :key="grp.key" class="sv-lb-group">
-              <text class="sv-lb-grp-lbl">{{ grp.label }}</text>
-              <view class="sv-lb-chips">
-                <view
-                  v-for="secIdx in grp.items"
-                  :key="secIdx"
-                  class="sv-lb-chip"
-                  :class="{ on: activeRuleLongBreaks.includes(secIdx) }"
-                  @click="toggleLongBreakAfter(secIdx)"
-                >
-                  <text>{{ secIdx }} 节后</text>
+        <view class="sv-rt-list">
+          <view v-for="seg in ruleSegments" :key="seg.key" class="sv-rt-card">
+            <view class="sv-rt-top">
+              <view class="sv-rt-left">
+                <text class="sv-rt-name">{{ seg.label }}</text>
+                <view v-if="seg.count > 0" class="sv-rt-time" @click="openRuleTimePicker(seg.startField, seg.pickerTitle)">
+                  <text>{{ seg.startTime }} ›</text>
                 </view>
+                <text v-if="seg.endTime" class="sv-rt-end">至 {{ seg.endTime }}</text>
+              </view>
+              <view class="stepper">
+                <view class="step-btn sv-rt-step" @click="changeRulePeriodCount(seg.key, -1)">−</view>
+                <text class="step-val sv-rt-step-val">{{ seg.count }} 节</text>
+                <view class="step-btn sv-rt-step" @click="changeRulePeriodCount(seg.key, 1)">+</view>
               </view>
             </view>
-          </view>
 
-          <text v-if="rulePreviewError" class="hint-warn">{{ rulePreviewError }}</text>
-          <text class="rule-preview-line">{{ rulePreviewText }}</text>
-          <text class="sv-rule-big-line">大节映射：{{ ruleBigSectionPreview }}</text>
-        </scroll-view>
-        <view class="sv-rule-foot">
-          <button class="sv-ps-save" @click="applyTimeRule">应用到全部 {{ ruleTotalCount }} 节</button>
+            <view v-if="seg.count > 0" class="sv-rt-track">
+              <template v-for="item in seg.sections" :key="item.index">
+                <view class="sv-rt-blk">
+                  <text>{{ item.index }}</text>
+                </view>
+                <view
+                  v-if="item.hasGapAfter"
+                  class="sv-rt-gap"
+                  :class="{ long: item.isLongAfter }"
+                  @click="toggleLongBreakAfter(item.index)"
+                >
+                  <text v-if="item.isLongAfter" class="sv-rt-gap-pill">{{ ruleForm.longBreakAfterMorning2 }}分</text>
+                  <view v-else class="sv-rt-gap-bar"></view>
+                </view>
+              </template>
+            </view>
+            <text v-else class="sv-rt-empty">无安排，点右侧 + 添加</text>
+          </view>
         </view>
+
+        <view class="sv-rt-dur-row">
+          <text class="sv-rt-dur-lbl">课间时长</text>
+          <view class="sv-rt-dur-pills">
+            <view class="sv-rt-dur-pill" @click="openValModal('breakDuration')">
+              <text>普通 {{ ruleForm.breakDuration }} 分</text>
+            </view>
+            <view class="sv-rt-dur-pill" @click="openValModal('longBreakAfterMorning2')">
+              <text>大课间 {{ ruleForm.longBreakAfterMorning2 === ruleForm.breakDuration ? "同普通" : ruleForm.longBreakAfterMorning2 + " 分" }}</text>
+            </view>
+          </view>
+        </view>
+
+        <text v-if="rulePreviewError" class="hint-warn">{{ rulePreviewError }}</text>
+        <text v-else class="sv-rt-tip">点两节之间的竖杠可设大课间（同步用于大节导入）</text>
+
+        <button class="sv-ps-save sv-rt-save" @click="applyTimeRule">应用到全部 {{ ruleTotalCount }} 节</button>
       </view>
     </view>
 
@@ -432,7 +407,6 @@ import {
   generateSectionsFromRule,
   getPeriodCounts,
   getLongBreakSections,
-  formatBigSectionMapText,
   normalizeTimeRule,
   validateSectionsChronology,
   updateSectionTime,
@@ -548,32 +522,7 @@ const ruleEveningLen = computed(() => Math.max(0, Number(ruleForm.value.eveningC
 const ruleTotalCount = computed(() =>
   clampInt(ruleMorningLen.value + ruleAfternoonLen.value + ruleEveningLen.value, MIN_SECTIONS_COUNT, MAX_SECTIONS_COUNT, settings.value.sectionsCount)
 );
-const ruleAfternoonStartSec = computed(() => ruleMorningLen.value + 1);
-const ruleEveningStartSec = computed(() => ruleMorningLen.value + ruleAfternoonLen.value + 1);
-
 const activeRuleLongBreaks = computed(() => getLongBreakSections(ruleForm.value, ruleTotalCount.value));
-
-const longBreakGroups = computed(() => {
-  const groups = [];
-  const m = ruleMorningLen.value;
-  const a = ruleAfternoonLen.value;
-  const e = ruleEveningLen.value;
-  if (m >= 2) {
-    groups.push({ key: "am", label: "上午", items: Array.from({ length: m - 1 }, (_, i) => i + 1) });
-  }
-  if (a >= 2) {
-    groups.push({ key: "pm", label: "下午", items: Array.from({ length: a - 1 }, (_, i) => m + i + 1) });
-  }
-  if (e >= 2) {
-    groups.push({ key: "ev", label: "晚上", items: Array.from({ length: e - 1 }, (_, i) => m + a + i + 1) });
-  }
-  return groups;
-});
-
-const ruleLongBreakSummary = computed(() => {
-  const list = activeRuleLongBreaks.value;
-  return list.length ? `第 ${list.join("、")} 节后` : "未设大课间";
-});
 
 const formatSpanSummary = (secs, mEnd = morningLen.value, aLen = afternoonLen.value) => {
   const aEnd = mEnd + aLen;
@@ -604,13 +553,31 @@ const rulePreviewError = computed(() => {
   return v.ok ? "" : v.error;
 });
 
-const rulePreviewText = computed(() =>
-  "排表预览：" + formatSpanSummary(rulePreviewSections.value, ruleMorningLen.value, ruleAfternoonLen.value)
-);
-
-const ruleBigSectionPreview = computed(() =>
-  formatBigSectionMapText(ruleForm.value, ruleTotalCount.value, true)
-);
+const ruleSegments = computed(() => {
+  const secs = rulePreviewSections.value;
+  const longSet = new Set(activeRuleLongBreaks.value);
+  const m = ruleMorningLen.value;
+  const a = ruleAfternoonLen.value;
+  const e = ruleEveningLen.value;
+  const buildSeg = (key, label, startField, startTime, startIdx, count, pickerTitle) => {
+    const sections = [];
+    for (let i = 0; i < count; i++) {
+      const idx = startIdx + i;
+      sections.push({
+        index: idx,
+        hasGapAfter: i < count - 1,
+        isLongAfter: i < count - 1 && longSet.has(idx),
+      });
+    }
+    const endTime = count > 0 ? (secs[startIdx + count - 2]?.end || "") : "";
+    return { key, label, startField, startTime, pickerTitle, count, endTime, sections };
+  };
+  return [
+    buildSeg("morning", "上午", "morningStart", ruleForm.value.morningStart, 1, m, "上午开课时间"),
+    buildSeg("afternoon", "下午", "afternoonStart", ruleForm.value.afternoonStart, m + 1, a, `下午第 ${m + 1} 节开课`),
+    buildSeg("evening", "晚上", "eveningStart", ruleForm.value.eveningStart, m + a + 1, e, `晚上第 ${m + a + 1} 节开课`),
+  ];
+});
 
 const groupedSections = computed(() => {
   const secs = settings.value.sections || [];
@@ -1246,95 +1213,163 @@ defineExpose({
 .step-btn.lg { width: 72rpx; font-size: 24rpx; }
 .step-val { font-size: 26rpx; font-weight: 600; color: var(--kb-text-main); min-width: 78rpx; text-align: center; font-variant-numeric: tabular-nums; }
 
-/* 按规律排全天弹层预览与微调展开 */
+/* 按规律排全天弹层：三段式节次条直操版 */
 .rule-mask { z-index: 105; }
 .sv-rule-sheet {
-  max-height: 86vh;
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
 }
-.sv-rule-scroll {
-  height: 58vh;
-  padding-right: 8rpx;
-  box-sizing: border-box;
-}
-.sv-rule-foot {
-  padding-top: 20rpx;
-  border-top: 1rpx solid var(--kb-border);
-  margin-top: 4rpx;
-  flex-shrink: 0;
-}
-.sv-lb-block {
-  padding: 20rpx 0 8rpx;
+.sv-rt-list {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 16rpx;
+  margin-top: 8rpx;
 }
-.sv-lb-head {
+.sv-rt-card {
+  background: var(--kb-bg-subtle);
+  border-radius: 22rpx;
+  padding: 18rpx 20rpx 20rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+.sv-rt-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12rpx;
 }
-.sv-lb-summary {
-  font-size: 24rpx;
+.sv-rt-left {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 0;
+}
+.sv-rt-name {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--kb-text-main);
+  flex-shrink: 0;
+}
+.sv-rt-time {
+  padding: 4rpx 14rpx;
+  border-radius: 12rpx;
+  background: var(--kb-bg-surface);
+  font-size: 23rpx;
   font-weight: 600;
   color: var(--kb-accent);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
-.sv-lb-hint {
+.sv-rt-end {
   font-size: 21.5rpx;
   color: var(--kb-text-muted);
-  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.sv-lb-group {
+.sv-rt-step {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 14rpx;
+  background: var(--kb-bg-surface);
+  border: 1rpx solid var(--kb-border);
+  font-size: 28rpx;
+}
+.sv-rt-step-val {
+  min-width: 60rpx;
+  font-size: 23.5rpx;
+}
+.sv-rt-track {
   display: flex;
-  align-items: flex-start;
-  gap: 14rpx;
-  padding-top: 4rpx;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 10rpx;
 }
-.sv-lb-grp-lbl {
+.sv-rt-blk {
+  flex: 1;
+  min-width: 56rpx;
+  height: 54rpx;
+  border-radius: 14rpx;
+  background: var(--kb-bg-surface);
+  border: 1rpx solid var(--kb-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--kb-text-main);
+  font-variant-numeric: tabular-nums;
+}
+.sv-rt-gap {
+  width: 28rpx;
+  height: 54rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sv-rt-gap.long {
+  width: 72rpx;
+}
+.sv-rt-gap-bar {
+  width: 6rpx;
+  height: 20rpx;
+  border-radius: 99rpx;
+  background: var(--kb-border-strong);
+}
+.sv-rt-gap-pill {
+  font-size: 19rpx;
+  font-weight: 700;
+  color: var(--kb-accent);
+  background: var(--kb-bg-surface);
+  border: 1.5rpx solid var(--kb-accent);
+  padding: 4rpx 8rpx;
+  border-radius: 99rpx;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sv-rt-empty {
   font-size: 22rpx;
   color: var(--kb-text-muted);
-  width: 58rpx;
-  flex-shrink: 0;
-  padding-top: 10rpx;
+  padding: 4rpx 2rpx;
 }
-.sv-lb-chips {
-  flex: 1;
+.sv-rt-dur-row {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 4rpx 8rpx;
+  margin-top: 8rpx;
+  border-top: 1rpx solid var(--kb-border);
+}
+.sv-rt-dur-lbl {
+  font-size: 25rpx;
+  font-weight: 500;
+  color: var(--kb-text-sub);
+}
+.sv-rt-dur-pills {
+  display: flex;
+  align-items: center;
   gap: 12rpx;
 }
-.sv-lb-chip {
-  padding: 8rpx 18rpx;
-  border-radius: 99rpx;
-  background: var(--kb-bg-input);
-  border: 1rpx solid transparent;
-  font-size: 22.5rpx;
-  color: var(--kb-text-sub);
-  font-variant-numeric: tabular-nums;
-}
-.sv-lb-chip.on {
+.sv-rt-dur-pill {
+  padding: 10rpx 18rpx;
+  border-radius: 14rpx;
   background: var(--kb-bg-subtle);
-  border-color: var(--kb-accent);
-  color: var(--kb-accent);
+  font-size: 23rpx;
   font-weight: 600;
-}
-.rule-preview-line {
-  display: block;
-  font-size: 22rpx;
-  color: var(--kb-text-muted);
-  line-height: 1.5;
-  padding: 18rpx 0 6rpx;
+  color: var(--kb-accent);
   font-variant-numeric: tabular-nums;
 }
-.sv-rule-big-line {
+.sv-rt-tip {
   display: block;
-  font-size: 21.5rpx;
+  font-size: 21rpx;
   color: var(--kb-text-muted);
-  line-height: 1.5;
-  padding: 0 0 22rpx;
-  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 10rpx 0 18rpx;
+}
+.sv-rt-save {
+  margin-top: 4rpx;
 }
 .sec-groups-wrap { display: flex; flex-direction: column; padding-bottom: 24rpx; }
 .st-row { padding: 20rpx 0; }
